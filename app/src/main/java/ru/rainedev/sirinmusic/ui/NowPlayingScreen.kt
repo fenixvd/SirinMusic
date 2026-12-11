@@ -112,6 +112,12 @@ fun NowPlayingScreen(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            trackWhyLabel(track)?.let { reason ->
+                Text(reason, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 8.dp))
+            }
 
         }
     }
@@ -168,8 +174,8 @@ fun NowPlayingScreen(
                 FavoriteButton(track != null && track.key in ui.favorites, track != null && !favoriteBusy, onFavorite)
                 IconButton(onClick = onToggleRepeat, enabled = track != null) {
                     Icon(if (ui.repeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        strings(R.string.now_playing_screen_8),
-                        tint = if (ui.repeatOne) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        when { ui.repeatOne -> strings(R.string.repeat_one); ui.repeatAll -> strings(R.string.repeat_all); else -> strings(R.string.now_playing_screen_8) },
+                        tint = if (ui.repeatOne || ui.repeatAll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Row {
@@ -194,6 +200,7 @@ fun NowPlayingScreen(
                     artworkUrl = artworkUrl(t.artworkPath, 96),
                     title = t.title ?: "—",
                     subtitle = listOfNotNull(t.artist, trackWhyLabel(t)).joinToString(" · "),
+                    subtitleMaxLines = Int.MAX_VALUE,
                     onClick = { onJump(t.key, t.position ?: index) },
                 )
             }

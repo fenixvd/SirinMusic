@@ -5,6 +5,12 @@ import ru.rainedev.sirinmusic.data.Track
 
 enum class AdvanceAction { PLAY_NEXT, STOP, START_RADIO, KEEP_CURRENT }
 
+/** An ended fixed session still owns its list; selecting one of its tracks resumes that list. */
+fun fixedResumeIndex(ui: PlayerUi, trackId: Long): Int? =
+    if (ui.ended && ui.fixed && ui.sessionId != null)
+        ui.queue.indexOfFirst { it.key == trackId }.takeIf { it >= 0 }
+    else null
+
 fun advanceAction(reply: EventReply, wasFixed: Boolean, current: Track? = null): AdvanceAction = when {
     // Older servers omit ignored but still identify the same played impression.
     !reply.ended && current != null && reply.next != null && !current.impressionId.isNullOrBlank() &&

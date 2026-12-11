@@ -6,6 +6,15 @@ import ru.rainedev.sirinmusic.data.EventReply
 import ru.rainedev.sirinmusic.data.Track
 
 class PlaybackRulesTest {
+    @Test fun endedArtistListCanResumeFromAnyTrackWithoutBecomingOneTrackSession() {
+        val list = listOf(Track(id = 10, position = 0), Track(id = 20, position = 1), Track(id = 30, position = 2))
+        val ended = PlayerUi(current = list.last(), queue = list, fixed = true, ended = true, sessionId = "artist-session")
+        assertEquals(0, fixedResumeIndex(ended, 10))
+        assertEquals(1, fixedResumeIndex(ended, 20))
+        assertEquals(2, fixedResumeIndex(ended, 30))
+        assertEquals(null, fixedResumeIndex(ended, 40))
+        assertEquals(null, fixedResumeIndex(ended.copy(ended = false), 10))
+    }
     @Test fun fixedPlaylistNeverFallsIntoRadio() {
         assertEquals(AdvanceAction.STOP, advanceAction(EventReply(ended = true, fixed = true), true))
         assertEquals(AdvanceAction.STOP, advanceAction(EventReply(), true))

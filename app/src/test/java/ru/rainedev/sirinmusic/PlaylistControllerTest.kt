@@ -16,6 +16,7 @@ class PlaylistControllerTest : LocalizedTest() {
         var creates = 0
         var writes = 0
         var reordered = emptyList<String>()
+        var smartRule = ""
         override suspend fun list() = list.invoke()
         override suspend fun get(id: Long) = get.invoke(id)
         override suspend fun create(name: String, description: String): Playlist {
@@ -25,6 +26,16 @@ class PlaylistControllerTest : LocalizedTest() {
         override suspend fun edit(playlist: Playlist, name: String, description: String): Playlist {
             beforeWrite(); writes++
             return playlist.copy(name = name, description = description).also { saved -> rows = rows.map { if (it.id == saved.id) saved else it } }
+        }
+        override suspend fun createSmart(name: String, description: String, ruleJson: String): Playlist {
+            smartRule = ruleJson; writes++
+            return Playlist(id = 3, name = name, description = description, type = "smart", ruleJson = ruleJson)
+                .also { rows = rows + it }
+        }
+        override suspend fun editSmart(playlist: Playlist, name: String, description: String, ruleJson: String): Playlist {
+            smartRule = ruleJson; writes++
+            return playlist.copy(name = name, description = description, ruleJson = ruleJson)
+                .also { saved -> rows = rows.map { if (it.id == saved.id) saved else it } }
         }
         override suspend fun delete(id: Long) { beforeWrite(); writes++; rows = rows.filterNot { it.id == id } }
         override suspend fun add(id: Long, trackId: Long) { beforeWrite(); writes++ }
@@ -51,6 +62,22 @@ class PlaylistControllerTest : LocalizedTest() {
         assertEquals("Road", repo.rows.last().name)
         assertEquals("For driving", repo.rows.last().description)
         assertEquals(1, repo.writes)
+    }
+    @Test fun smartRuleIsValidatedAndPreservedOnEdit() = runBlocking {
+        val repo = Repository()
+        val controller = PlaylistController(this, repo) { fail(it) }
+        controller.edit(); controller.changeName("Smart"); controller.changeSmart(true)
+        controller.changeRuleJson("oops")
+        assertNull(controller.save())
+        assertNotNull(controller.state.value.editor?.error)
+        assertEquals(0, repo.writes)
+        val rule = """{"schema_version":1,"all":[{"field":"liked","op":"eq","value":true}]}"""
+        controller.changeRuleJson(rule)
+        controller.save()!!.join()
+        assertEquals(rule, repo.smartRule)
+        controller.edit(repo.rows.last())
+        assertTrue(controller.state.value.editor!!.smart)
+        assertEquals(rule, controller.state.value.editor!!.ruleJson)
     }
 
     @Test fun failedEditKeepsOriginalAndDraft() = runBlocking {

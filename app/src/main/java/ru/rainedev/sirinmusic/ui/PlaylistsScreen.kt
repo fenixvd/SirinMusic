@@ -4,6 +4,8 @@ import ru.rainedev.sirinmusic.trackCount
 import ru.rainedev.sirinmusic.R
 import ru.rainedev.sirinmusic.strings
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -22,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import ru.rainedev.sirinmusic.PlaylistDraft
 import ru.rainedev.sirinmusic.AppState
 import ru.rainedev.sirinmusic.data.Playlist
+import ru.rainedev.sirinmusic.data.MusikApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 fun PlaylistsScreen(state: AppState, artworkUrl: (String?, Int) -> String?, onOpen: (Long) -> Unit,
@@ -69,7 +74,7 @@ fun PlaylistDetailScreen(state: AppState, artworkUrl: (String?, Int) -> String?,
                             Icon(Icons.Rounded.PlayArrow, null); Text(strings(R.string.playlists_screen_11))
                         }
                         if (p.editable) IconButton(onClick = onAdd, enabled = !busy) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, strings(R.string.main_activity_9)) }
-                        IconButton(onClick = { onEdit(p) }, enabled = !busy) { Icon(Icons.Rounded.Edit, strings(R.string.playlists_screen_12)) }
+                        if (p.type != "generated") IconButton(onClick = { onEdit(p) }, enabled = !busy) { Icon(Icons.Rounded.Edit, strings(R.string.playlists_screen_12)) }
                         IconButton(onClick = { deleting = true }, enabled = !busy) { Icon(Icons.Rounded.DeleteOutline, strings(R.string.playlists_screen_13)) }
                     }
                 }
@@ -100,15 +105,41 @@ fun PlaylistDetailScreen(state: AppState, artworkUrl: (String?, Int) -> String?,
 }
 
 @Composable
-internal fun PlaylistEditor(draft: PlaylistDraft, saving: Boolean, onNameChange: (String) -> Unit,
-    onDescriptionChange: (String) -> Unit, onDismiss: () -> Unit, onSave: () -> Unit) {
+internal fun PlaylistEditor(draft: PlaylistDraft, saving: Boolean, api: MusikApi, onNameChange: (String) -> Unit,
+    onDescriptionChange: (String) -> Unit, onSmartChange: (Boolean) -> Unit, onRuleChange: (String) -> Unit,
+    onDismiss: () -> Unit, onSave: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var previewCount by remember(draft.ruleJson) { mutableStateOf<Int?>(null) }
+    var previewError by remember(draft.ruleJson) { mutableStateOf<String?>(null) }
+    var previewing by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(strings(if (draft.original == null) R.string.playlists_screen_25 else R.string.playlists_screen_26)) },
-        text = { Column {
+        text = { Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
             OutlinedTextField(draft.name, onNameChange, enabled = !saving,
                 label = { Text(strings(R.string.playlists_screen_27)) }, singleLine = true)
             OutlinedTextField(draft.description, onDescriptionChange, enabled = !saving,
                 label = { Text(strings(R.string.playlists_screen_28)) }, maxLines = 4, modifier = Modifier.padding(top = 8.dp))
+            if (draft.original == null) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(strings(R.string.smart_playlist_title))
+                Switch(checked = draft.smart, onCheckedChange = onSmartChange, enabled = !saving)
+            }
+            if (draft.smart) {
+                Text(strings(R.string.smart_playlist_help), style = MaterialTheme.typography.bodySmall)
+                SmartRuleEditor(draft.ruleJson, onRuleChange, !saving)
+                TextButton(enabled = !saving && !previewing, onClick = {
+                    previewing = true; previewError = null
+                    scope.launch {
+                        try { previewCount = api.previewSmartPlaylist(draft.ruleJson).count }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { previewError = e.message ?: strings(R.string.smart_playlist_preview_failed) }
+                        finally { previewing = false }
+                    }
+                }) { Text(strings(R.string.smart_playlist_preview)) }
+                previewCount?.let { Text(strings(R.string.smart_playlist_preview_count, it)) }
+                previewError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
             draft.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
             if (saving) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
         } }, confirmButton = { TextButton(onClick = onSave, enabled = !saving && draft.name.isNotBlank()) { Text(strings(R.string.account_activity_58)) } },

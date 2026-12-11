@@ -5,7 +5,6 @@ import ru.rainedev.sirinmusic.strings
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,7 +24,7 @@ import ru.rainedev.sirinmusic.update.UpdatesSection
 class UpdatesActivity : ru.rainedev.sirinmusic.SirinActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState); enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
         val app = application as SirinApp
         if (savedInstanceState == null && intent.getBooleanExtra("check_updates", false)) {
             lifecycleScope.launch { app.updates.manager.check(notify = true) }

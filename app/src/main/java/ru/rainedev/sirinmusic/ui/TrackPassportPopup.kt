@@ -33,7 +33,7 @@ internal fun TrackPassportPopup(
         Box(Modifier.fillMaxSize()
             .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
             .clickable(onClickLabel = strings(R.string.track_passport_close)) { onDismiss() }
-            .padding(24.dp), contentAlignment = Alignment.Center) {
+            .safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
             Surface(modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
                 shape = MaterialTheme.shapes.extraLarge, tonalElevation = 6.dp) {
                 Column(Modifier.padding(24.dp)) {

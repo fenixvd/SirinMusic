@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import java.util.Locale
 
 /** Uses Android's app-language preference on 13+, with an equivalent fallback on older devices. */
@@ -44,6 +45,16 @@ open class SirinActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         languageAtCreation = AppLanguage.selection(this)
         super.onCreate(savedInstanceState)
+        // Android 15+ already draws edge to edge. Avoid AndroidX's legacy bar-color and
+        // SHORT_EDGES compatibility path there; on older devices it supplies transparent bars.
+        if (Build.VERSION.SDK_INT >= 35) {
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+            val attributes = window.attributes
+            attributes.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            window.attributes = attributes
+        } else {
+            enableEdgeToEdge()
+        }
     }
     override fun onResume() {
         super.onResume()

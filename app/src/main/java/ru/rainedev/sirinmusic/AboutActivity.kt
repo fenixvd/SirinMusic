@@ -8,7 +8,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,11 +29,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.rainedev.sirinmusic.ui.theme.SirinMusicTheme
+import ru.rainedev.sirinmusic.ui.SnowfallBackground
 
 class AboutActivity : ru.rainedev.sirinmusic.SirinActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState); enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
         val app = application as SirinApp
         val info = packageManager.getPackageInfo(packageName, 0)
         setContent {
@@ -49,6 +49,7 @@ class AboutActivity : ru.rainedev.sirinmusic.SirinActivity() {
             DisposableEffect(Unit) { onDispose { developerToast?.cancel() } }
             val appearance by app.settings.appearance.collectAsStateWithLifecycle()
             SirinMusicTheme(appearance) {
+                Box(Modifier.fillMaxSize()) {
                 Scaffold(topBar = { TopAppBar(title = { Text(strings(R.string.about_activity_1)) }, navigationIcon = {
                     IconButton(onClick = ::finish) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, strings(R.string.about_activity_2)) }
                 }) }) { padding ->
@@ -92,6 +93,8 @@ class AboutActivity : ru.rainedev.sirinmusic.SirinActivity() {
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 24.dp))
                     }
                     }
+                }
+                SnowfallBackground()
                 }
             }
         }

@@ -18,7 +18,6 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.CancellationException
@@ -202,11 +201,19 @@ class PlaybackController(
     private fun startTicker() {
         ticker?.cancel()
         ticker = scope.launch {
+            var cacheTicks = 0
             while (true) {
                 val pos = player.currentPosition.coerceAtLeast(0) / 1000.0
                 val dur = player.duration.let { if (it == C.TIME_UNSET) 0L else it } / 1000.0
                 if (player.isPlaying) listenedSec += 0.5
                 _ui.update { it.copy(positionSec = pos, durationSec = dur) }
+                if (++cacheTicks >= 60) {
+                    cacheTicks = 0
+                    val cacheSettings = settings.cache.value
+                    if (cacheSettings.cacheMusic && cacheSettings.limitBytes > 0) {
+                        scope.launch(Dispatchers.IO) { audioCache.trimTo(cacheSettings.limitBytes) }
+                    }
+                }
                 delay(500)
             }
         }
@@ -218,7 +225,11 @@ class PlaybackController(
 
     fun playMix(kind: String) = load { api.playMix(kind) }
 
-    fun playTrack(trackId: Long) = load { api.playTrack(trackId) }
+    fun playTrack(trackId: Long) {
+        val resumeIndex = fixedResumeIndex(_ui.value, trackId)
+        if (resumeIndex != null) jumpToIndex(resumeIndex)
+        else load { api.playTrack(trackId) }
+    }
     fun playFavorite(trackId: Long) = load { api.playFavorite(trackId) }
 
     fun playArtist(artist: String) = load { api.playArtist(artist) }
@@ -287,7 +298,12 @@ class PlaybackController(
             return
         }
         if (_ui.value.busy) return
-        if (_ui.value.ended) { _ui.value.current?.let { playTrack(it.key) }; return }
+        if (_ui.value.ended) {
+            val snapshot = _ui.value
+            if (snapshot.fixed && snapshot.sessionId != null) jumpToIndex(0)
+            else snapshot.current?.let { playTrack(it.key) }
+            return
+        }
         if (_ui.value.current == null) return
         beginPlayback(generation, startGate.requestPlay())
     }
@@ -312,7 +328,9 @@ class PlaybackController(
         val startTicket = startGate.ticket
         _ui.update { it.copy(busy = true, error = null) }
         try {
-            val reply = api.previous(session)
+            val first = snapshot.fixed && snapshot.repeatAll && snapshot.queue.size > 1 &&
+                snapshot.queue.firstOrNull()?.key == snapshot.current?.key
+            val reply = if (first) api.jumpIndex(session, snapshot.queue.lastIndex) else api.previous(session)
             if (requestGeneration == generation) {
                 val item = reply.current?.let(::mediaItem)
                 _ui.update { it.copy(queue = if (reply.fixed) reply.tracks else reply.queue, fixed = reply.fixed) }
@@ -326,11 +344,13 @@ class PlaybackController(
     fun like() { _ui.value.current?.let { rate(it.key, "like") } }
     fun dislike() { _ui.value.current?.let { rate(it.key, "dislike") } }
 
-    /** Повтор одного трека — нативная петля ExoPlayer: сервер держит сессию, skip всегда идёт дальше. */
+    /** Повтор трека использует ExoPlayer; повтор списка возвращает серверную сессию к началу. */
     fun toggleRepeat() {
-        val on = !_ui.value.repeatOne
-        player.repeatMode = if (on) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-        _ui.update { it.copy(repeatOne = on) }
+        val snapshot = _ui.value
+        val one = !snapshot.repeatOne && !snapshot.repeatAll
+        val all = snapshot.repeatOne && snapshot.fixed
+        player.repeatMode = if (one) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        _ui.update { it.copy(repeatOne = one, repeatAll = all) }
     }
 
     fun rate(id: Long, type: String) {
@@ -424,8 +444,18 @@ class PlaybackController(
             when (action) {
                 AdvanceAction.PLAY_NEXT -> play(requireNotNull(reply.next), startTicket, requireNotNull(nextItem))
                 AdvanceAction.STOP -> {
-                    player.pause()
-                    _ui.update { it.copy(queue = emptyList(), ended = true) }
+                    if (snapshot.fixed && snapshot.repeatAll && snapshot.sessionId != null) {
+                        val restart = api.jumpIndex(snapshot.sessionId, 0)
+                        if (requestGeneration != generation) return
+                        val first = restart.current ?: error("Empty fixed list")
+                        val firstItem = mediaItem(first)
+                        _ui.update { it.copy(queue = restart.tracks, fixed = restart.fixed) }
+                        play(first, startTicket, firstItem)
+                        prefetchQueue()
+                    } else {
+                        player.pause()
+                        _ui.update { it.copy(ended = true) }
+                    }
                 }
                 AdvanceAction.START_RADIO -> if (startGate.allows(startTicket)) startRadio()
                 AdvanceAction.KEEP_CURRENT -> Unit // Duplicate close: never seek/restart the same impression.
@@ -608,6 +638,7 @@ class PlaybackController(
         syncTicker?.cancel()
         syncUnavailable = false
         player.stop()
+        player.repeatMode = Player.REPEAT_MODE_OFF
         player.clearMediaItems()
         ticker?.cancel()
         _ui.value = PlayerUi()

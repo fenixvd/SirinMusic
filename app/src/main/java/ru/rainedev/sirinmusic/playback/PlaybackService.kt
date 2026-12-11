@@ -6,8 +6,6 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
 import androidx.media3.common.Player
-import androidx.media3.session.CacheBitmapLoader
-import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.CommandButton
@@ -42,14 +40,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val app = application as SirinApp
 
-        // Обложка на локскрине грузится СВОИМ загрузчиком, не Coil — и /api/artwork
-        // требует Bearer. Без этих заголовков картинки на локскрине не будет (401).
-        val http = AuthenticatedDataSourceFactory(app.api)
-        // Конструктор с Context не принимает свою DataSource.Factory, поэтому берём
-        // вариант с executor — готовый есть в самом классе.
-        val bitmaps = CacheBitmapLoader(
-            DataSourceBitmapLoader(DataSourceBitmapLoader.DEFAULT_EXECUTOR_SERVICE.get(), http),
-        )
+        val bitmaps = CoilBitmapLoader(this, serviceScope)
 
         // UI управляет плеером напрямую, без MediaController. Поэтому onGetSession
         // при запуске не вызывается: регистрируем сессию для уведомления явно.

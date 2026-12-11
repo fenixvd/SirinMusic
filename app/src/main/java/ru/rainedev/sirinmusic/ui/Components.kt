@@ -74,6 +74,7 @@ fun TwoLine(
     title: String,
     subtitle: String?,
     modifier: Modifier = Modifier,
+    subtitleMaxLines: Int = 1,
 ) {
     Column(modifier) {
         Text(
@@ -87,8 +88,8 @@ fun TwoLine(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = subtitleMaxLines,
+                overflow = if (subtitleMaxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
         }
     }
@@ -109,6 +110,7 @@ fun RowCard(
     title: String,
     subtitle: String?,
     fallbackArtworkUrl: String? = null,
+    subtitleMaxLines: Int = 1,
     trailing: @Composable (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -127,6 +129,7 @@ fun RowCard(
             TwoLine(
                 title = title,
                 subtitle = subtitle,
+                subtitleMaxLines = subtitleMaxLines,
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = 12.dp),

@@ -19,9 +19,11 @@ fun radioSourceLabelRes(code: String?): Int? = when (code) {
     else -> null
 }
 
-/** Подпись «почему этот трек»: источник очереди, иначе объяснение сервера (имя плейлиста). */
+/** Сервер присылает и источник, и объяснение; оба видны, когда они различаются. */
 @Composable
 fun trackWhyLabel(track: Track?): String? {
     val t = track ?: return null
-    return radioSourceLabelRes(t.source)?.let { strings(it) } ?: t.explanation?.takeIf { it.isNotBlank() }
+    val source = radioSourceLabelRes(t.source)?.let { strings(it) } ?: t.source?.takeIf { it.isNotBlank() }
+    val explanation = t.explanation?.trim()?.takeIf { it.isNotEmpty() && it != t.source }
+    return listOfNotNull(source, explanation).distinct().joinToString(" · ").ifBlank { null }
 }

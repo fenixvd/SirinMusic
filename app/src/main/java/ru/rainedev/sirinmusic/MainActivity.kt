@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -40,7 +39,7 @@ class MainActivity : ru.rainedev.sirinmusic.SirinActivity() {
     private val vm: AppViewModel by viewModels { AppViewModel.Factory(application as SirinApp) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState); enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
         val app = application as SirinApp
         app.updates.checkOnLaunch()
         // musik://connect?url=…&token=… from the system camera. After recreation the Intent
@@ -180,7 +179,8 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                 }
             }
             Scaffold(modifier = Modifier.weight(1f),
-                topBar = { TopAppBar(title = { Text(title) }, navigationIcon = {
+                topBar = { Box {
+                    TopAppBar(title = { Text(title) }, navigationIcon = {
                     if (isDetail) IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, strings(R.string.about_activity_2)) }
                 }, actions = {
                     if (route == "now") {
@@ -192,7 +192,11 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                     if (!isDetail) IconButton(onClick = { context.startActivity(Intent(context, SettingsActivity::class.java)) }) {
                         Icon(Icons.Rounded.Settings, strings(R.string.main_activity_11))
                     }
-                }) },
+                    })
+                    if (route in setOf("home", "library", "playlists", "profile")) {
+                        SnowfallBackground(Modifier.matchParentSize(), flakeCount = 18)
+                    }
+                } },
                 bottomBar = {
                     if (!isDetail) Column {
                         MiniPlayer(player, vm::artworkUrl, ::openNow, vm.playback::togglePlay, { vm.playback.skip() })
@@ -291,8 +295,9 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
         }
     }
     state.playlistState.editor?.let { draft ->
-        PlaylistEditor(draft, state.playlistState.busy, vm::changePlaylistName,
-            vm::changePlaylistDescription, vm::dismissPlaylistEditor, vm::savePlaylistEditor)
+        PlaylistEditor(draft, state.playlistState.busy, app.api, vm::changePlaylistName,
+            vm::changePlaylistDescription, vm::changePlaylistSmart, vm::changePlaylistRuleJson,
+            vm::dismissPlaylistEditor, vm::savePlaylistEditor)
     }
     if (addTrackId != null) AddToPlaylistSheet(state.playlists, "playlist-mutation" in state.busy,
         onSelect = { id -> addTrackId?.let { vm.addToPlaylist(id, it) }; addTrackId = null },

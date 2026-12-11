@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.Cache
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.database.StandaloneDatabaseProvider
 import kotlinx.coroutines.Dispatchers
@@ -15,8 +15,7 @@ import java.io.File
 
 /**
  * Read-through кеш очереди: проигранные и prefetch-треки оседают в cacheDir/audio_cache.
- * Пользовательский лимит применяется вытеснением по давлению (старое удаляется первым),
- * жёсткий потолок HARD_CAP_BYTES страхует на случай отключённого трима.
+ * Пользовательский лимит применяется после предзагрузки; ноль означает «без лимита».
  * Очистка не трогает обложки, настройки и историю.
  */
 @OptIn(UnstableApi::class)
@@ -26,7 +25,7 @@ class AudioCache(context: Context) {
     /** SimpleCache обязан существовать в одном экземпляре на каталог — живёт в SirinApp. */
     val cache: Cache = SimpleCache(
         File(context.cacheDir, "audio_cache"),
-        LeastRecentlyUsedCacheEvictor(HARD_CAP_BYTES),
+        NoOpCacheEvictor(),
         StandaloneDatabaseProvider(context),
     )
 
@@ -55,8 +54,6 @@ class AudioCache(context: Context) {
     }
 
     companion object {
-        /** Страховочный потолок поверх пользовательского лимита. */
-        const val HARD_CAP_BYTES: Long = 2L * 1024 * 1024 * 1024
         const val DEFAULT_LIMIT_BYTES: Long = 300L * 1024 * 1024
     }
 }

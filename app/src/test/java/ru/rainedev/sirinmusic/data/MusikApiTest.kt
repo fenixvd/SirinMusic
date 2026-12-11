@@ -218,6 +218,21 @@ class MusikApiTest : ru.rainedev.sirinmusic.LocalizedTest() {
         assertEquals(Triple("DELETE", "/api/playlists/9/tracks/item%2Fid", ""), requests.take())
         api.deletePlaylist(9); assertEquals(Triple("DELETE", "/api/playlists/9?hard=1", ""), requests.take())
     }
+    @Test fun smartPlaylistRuleIsSentAsJsonStringAndCanBePreviewed() = runBlocking {
+        val rule = """{"schema_version":1,"all":[{"field":"artist","op":"eq","value":"A \"quote\""}]}"""
+        body = """{"id":9,"name":"Smart","type":"smart","rule_json":"{}"}"""
+        api.createSmartPlaylist("Smart", "", rule)
+        val create = requests.take()
+        assertEquals("/api/playlists", create.second)
+        assertEquals(rule, Json.parseToJsonElement(create.third).jsonObject["rule_json"]!!.jsonPrimitive.content)
+        api.editSmartPlaylist(Playlist(id = 9, type = "smart"), "Smart", "", rule)
+        val edit = requests.take()
+        assertEquals("PATCH", edit.first)
+        assertEquals(rule, Json.parseToJsonElement(edit.third).jsonObject["rule_json"]!!.jsonPrimitive.content)
+        body = """{"count":3,"tracks":[]}"""
+        assertEquals(3, api.previewSmartPlaylist(rule).count)
+        assertEquals("/api/playlists/preview", requests.take().second)
+    }
     @Test fun playlistPlaybackAndJumpDecodeCurrent() = runBlocking {
         body = """{"session_id":"s","fixed":true,"mode":"playlist","current":{"id":42},"tracks":[{"id":42}],"queue":null}"""
         val start = api.playPlaylist(9, 2)

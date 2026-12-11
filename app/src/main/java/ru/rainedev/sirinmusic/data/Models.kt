@@ -171,6 +171,7 @@ data class Playlist(
     @SerialName("cover_track_id") val coverTrackId: Long? = null,
     @SerialName("cover_artwork") val coverArtwork: String? = null,
     @SerialName("sort_mode") val sortMode: String = "manual",
+    @SerialName("rule_json") val ruleJson: String = "",
     @SerialName("allow_duplicates") val allowDuplicates: Boolean = false,
     val tracks: List<PlaylistItem> = emptyList(),
 ) {
@@ -194,6 +195,9 @@ data class PlaylistItem(
 
 @Serializable
 data class PlaylistsReply(val playlists: List<Playlist> = emptyList())
+
+@Serializable
+data class SmartPlaylistPreview(val count: Int = 0, val tracks: List<Track> = emptyList())
 
 @Serializable
 data class Lyrics(

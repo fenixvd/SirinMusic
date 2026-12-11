@@ -200,6 +200,14 @@ class MusikApi(private val settings: ConnectionSettings) {
     suspend fun playlist(id: Long): Playlist = get("/api/playlists/$id")
     suspend fun createPlaylist(name: String, description: String): Playlist =
         post("/api/playlists", """{"name":${quote(name)},"description":${quote(description)},"type":"manual"}""")
+    suspend fun createSmartPlaylist(name: String, description: String, ruleJson: String): Playlist =
+        post("/api/playlists", """{"name":${quote(name)},"description":${quote(description)},"type":"smart","rule_json":${quote(ruleJson)}}""")
+    suspend fun editSmartPlaylist(playlist: Playlist, name: String, description: String, ruleJson: String): Playlist = withContext(Dispatchers.Default) {
+        json.decodeFromString(raw("/api/playlists/${playlist.id}",
+            """{"name":${quote(name)},"description":${quote(description)},"type":"smart","rule_json":${quote(ruleJson)}}""", "PATCH"))
+    }
+    suspend fun previewSmartPlaylist(ruleJson: String): SmartPlaylistPreview =
+        post("/api/playlists/preview", """{"rule_json":${quote(ruleJson)}}""")
     suspend fun editPlaylist(playlist: Playlist, name: String, description: String): Playlist = withContext(Dispatchers.Default) {
         json.decodeFromString(raw("/api/playlists/${playlist.id}",
             """{"name":${quote(name)},"description":${quote(description)},"sort_mode":${quote(playlist.sortMode)},"allow_duplicates":${playlist.allowDuplicates}}""", "PATCH"))

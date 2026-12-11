@@ -8,6 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.jsonObject
 import ru.rainedev.sirinmusic.data.Playlist
 import ru.rainedev.sirinmusic.data.PlaylistRepository
 
@@ -68,6 +69,12 @@ internal class PlaylistController(
     fun changeDescription(description: String) {
         if (!_state.value.busy) _state.update { it.copy(editor = it.editor?.copy(description = description, error = null)) }
     }
+    fun changeSmart(smart: Boolean) {
+        if (!_state.value.busy) _state.update { it.copy(editor = it.editor?.copy(smart = smart, error = null)) }
+    }
+    fun changeRuleJson(ruleJson: String) {
+        if (!_state.value.busy) _state.update { it.copy(editor = it.editor?.copy(ruleJson = ruleJson, error = null)) }
+    }
     fun dismissEditor() {
         if (!_state.value.busy) _state.update { it.copy(editor = null) }
     }
@@ -78,9 +85,22 @@ internal class PlaylistController(
             _state.update { it.copy(editor = draft.copy(error = strings(R.string.app_view_model_22))) }
             return null
         }
+        if (draft.smart) {
+            try {
+                val rule = kotlinx.serialization.json.Json.parseToJsonElement(draft.ruleJson).jsonObject
+                require(rule["schema_version"]?.toString() == "1")
+            } catch (_: Exception) {
+                _state.update { it.copy(editor = draft.copy(error = strings(R.string.smart_playlist_invalid_rule))) }
+                return null
+            }
+        }
         return mutate(editor = true) {
-            val saved = draft.original?.let { repository.edit(it, draft.name.trim(), draft.description.trim()) }
-                ?: repository.create(draft.name.trim(), draft.description.trim())
+            val saved = when {
+                draft.smart && draft.original != null -> repository.editSmart(draft.original, draft.name.trim(), draft.description.trim(), draft.ruleJson)
+                draft.smart -> repository.createSmart(draft.name.trim(), draft.description.trim(), draft.ruleJson)
+                draft.original != null -> repository.edit(draft.original, draft.name.trim(), draft.description.trim())
+                else -> repository.create(draft.name.trim(), draft.description.trim())
+            }
             currentCoroutineContext().ensureActive()
             changed(saved.id)
             _state.update { it.copy(editor = null,

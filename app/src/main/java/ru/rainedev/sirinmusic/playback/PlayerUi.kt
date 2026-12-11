@@ -20,4 +20,5 @@ data class PlayerUi(
     val fixed: Boolean = false,
     val ended: Boolean = false,
     val repeatOne: Boolean = false,
+    val repeatAll: Boolean = false,
 )

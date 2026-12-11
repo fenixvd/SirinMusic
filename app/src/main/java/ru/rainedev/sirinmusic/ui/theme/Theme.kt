@@ -12,9 +12,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.LocalActivity
+import androidx.core.view.WindowCompat
 import ru.rainedev.sirinmusic.data.*
 
 internal fun seedColors(seed: Int, dark: Boolean): ColorScheme {
@@ -68,6 +71,15 @@ fun SirinMusicTheme(appearance: Appearance = Appearance(), content: @Composable 
         ThemeMode.DARK -> true
     }
     val context = LocalContext.current
+    val activity = LocalActivity.current
+    SideEffect {
+        activity?.window?.let { window ->
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
     // Системная палитра может смениться на живом процессе (новые обои, смена пресета).
     // Счётчик наблюдения заставляет пересчитать динамическую схему без перезапуска.
     var systemPaletteKey by remember { mutableIntStateOf(0) }

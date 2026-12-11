@@ -14,7 +14,6 @@ import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,7 +38,7 @@ import ru.rainedev.sirinmusic.ui.theme.SirinMusicTheme
 
 class SettingsActivity : ru.rainedev.sirinmusic.SirinActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState); enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
         val app = application as SirinApp
         setContent {
             val appearance by app.settings.appearance.collectAsStateWithLifecycle()
@@ -64,6 +63,7 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
     var clearing by remember { mutableStateOf(false) }
     var audioBytes by remember { mutableLongStateOf(0L) }
     var clearingAudio by remember { mutableStateOf(false) }
+    var confirmUnlimitedCache by remember { mutableStateOf(false) }
     val cacheSettings by app.settings.cache.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         cacheBytes = app.imageCache.diskBytes()
@@ -151,6 +151,15 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
                     onCheckedChange = { app.settings.setCacheSettings(cacheSettings.copy(prefetchQueue = it)) }) })
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             Text(strings(R.string.settings_caching_5), style = MaterialTheme.typography.titleMedium)
+            ListItem(headlineContent = { Text(strings(R.string.settings_caching_unlimited)) },
+                trailingContent = { Switch(checked = cacheSettings.limitBytes == 0L,
+                    onCheckedChange = { enabled ->
+                        if (enabled) confirmUnlimitedCache = true
+                        else {
+                            app.settings.setCacheSettings(cacheSettings.copy(limitBytes = CacheSettings.DEFAULT_LIMIT_BYTES))
+                            scope.launch { app.audioCache.trimTo(CacheSettings.DEFAULT_LIMIT_BYTES) }
+                        }
+                    }) })
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 val sizeOptions = listOf(
                     100L * 1024 * 1024, CacheSettings.DEFAULT_LIMIT_BYTES,
@@ -164,7 +173,8 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
                         label = { Text(android.text.format.Formatter.formatShortFileSize(app, bytes)) })
                 }
             }
-            Text(strings(R.string.settings_caching_6), style = MaterialTheme.typography.bodySmall,
+            Text(strings(if (cacheSettings.limitBytes == 0L) R.string.settings_caching_unlimited_summary else R.string.settings_caching_6),
+                style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 8.dp))
             }
             if (activePage == SettingsPage.STORAGE) {
@@ -188,7 +198,8 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
             HorizontalDivider(Modifier.padding(vertical = 16.dp))
             Text(strings(R.string.settings_activity_25,
                 android.text.format.Formatter.formatShortFileSize(app, audioBytes),
-                android.text.format.Formatter.formatShortFileSize(app, cacheSettings.limitBytes)))
+                if (cacheSettings.limitBytes == 0L) strings(R.string.settings_caching_unlimited)
+                else android.text.format.Formatter.formatShortFileSize(app, cacheSettings.limitBytes)))
             Text(strings(R.string.settings_activity_27), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled = !clearingAudio, onClick = {
                 clearingAudio = true
@@ -240,5 +251,15 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
         }
         }
     }
+    if (confirmUnlimitedCache) AlertDialog(
+        onDismissRequest = { confirmUnlimitedCache = false },
+        title = { Text(strings(R.string.settings_caching_unlimited)) },
+        text = { Text(strings(R.string.settings_caching_unlimited_warning)) },
+        confirmButton = { TextButton(onClick = {
+            app.settings.setCacheSettings(cacheSettings.copy(limitBytes = 0L))
+            confirmUnlimitedCache = false
+        }) { Text(strings(R.string.settings_caching_unlimited_enable)) } },
+        dismissButton = { TextButton(onClick = { confirmUnlimitedCache = false }) { Text(strings(R.string.settings_caching_unlimited_cancel)) } },
+    )
     }
 }

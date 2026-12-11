@@ -235,6 +235,8 @@ class AppViewModel(private val settings: Settings, private val api: MusikApi, va
     fun openPlaylistEditor(playlist: Playlist? = null) = playlists.edit(playlist)
     fun changePlaylistName(name: String) = playlists.changeName(name)
     fun changePlaylistDescription(description: String) = playlists.changeDescription(description)
+    fun changePlaylistSmart(smart: Boolean) = playlists.changeSmart(smart)
+    fun changePlaylistRuleJson(ruleJson: String) = playlists.changeRuleJson(ruleJson)
     fun dismissPlaylistEditor() = playlists.dismissEditor()
     fun savePlaylistEditor() { playlists.save() }
     fun consumePlaylistDeletion(id: Long) = playlists.consumeDeletion(id)

@@ -6,6 +6,9 @@ data class PlaylistDraft(
     val original: Playlist? = null,
     val name: String = original?.name.orEmpty(),
     val description: String = original?.description.orEmpty(),
+    val smart: Boolean = original?.type == "smart",
+    val ruleJson: String = original?.ruleJson?.takeIf { it.isNotBlank() }
+        ?: """{"schema_version":1,"limit":100,"sort":"plays_desc","all":[{"field":"liked","op":"eq","value":true}]}""",
     val error: String? = null,
 )
 
