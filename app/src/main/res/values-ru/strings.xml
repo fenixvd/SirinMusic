@@ -202,6 +202,10 @@
     <string name="settings_caching_unlimited_summary">Загруженная музыка остаётся в кеше, пока ты не очистишь его или не выключишь режим без лимита.</string>
     <string name="settings_caching_unlimited_enable">Включить</string>
     <string name="settings_caching_unlimited_cancel">Отмена</string>
+    <string name="settings_caching_custom">Свой лимит</string>
+    <string name="settings_caching_custom_gb">Лимит, ГБ</string>
+    <string name="settings_caching_custom_apply">Применить</string>
+    <string name="settings_caching_custom_invalid">Введи размер от 0,1 до 512 ГБ</string>
     <string name="repeat_one">Повтор трека</string>
     <string name="repeat_all">Повтор плейлиста</string>
     <string name="smart_playlist_title">Умный плейлист</string>
@@ -362,7 +366,7 @@
     <string name="now_playing_screen_2">Предыдущий трек</string>
     <string name="now_playing_screen_3">Не нравится</string>
     <string name="now_playing_screen_4">В плейлист</string>
-    <string name="now_playing_screen_5">Треки плейлиста</string>
+    <string name="now_playing_screen_5">Треки списка</string>
     <string name="now_playing_screen_6">Дальше в очереди</string>
     <string name="now_playing_screen_7">Очередь пуста</string>
     <string name="now_playing_screen_8">Повтор трека</string>
@@ -582,4 +586,25 @@
     <string name="about_musik_link">musik на GitHub</string>
     <string name="privacy_policy_open_failed">Не удалось открыть браузер. Адрес: https://rainedev.ru/sirin/privacy/</string>
     <string name="browser_open_failed">Не найдено приложение для открытия ссылки.</string>
+    <string name="offline_banner">Нет сети. Показаны песни, сохранённые на устройстве.</string>
+    <string name="offline_need_server">Для этого действия нужен сервер.</string>
+    <string name="offline_track_unavailable">Этот трек не сохранён для прослушивания без сети.</string>
+    <string name="offline_radio_unavailable">Радио недоступно без сети.</string>
+    <string name="offline_library_empty">На устройстве пока нет сохранённых песен</string>
+    <string name="offline_library_empty_hint">При сети сохраните плейлист или подборку на устройство. Прослушанные треки кешируются сами.</string>
+    <string name="offline_playlist_empty">В этом плейлисте нет сохранённых песен</string>
+    <string name="offline_playlist_missing">Этот плейлист ещё не сохранён на устройстве</string>
+    <string name="playlist_cache_save">Сохранить на устройство</string>
+    <string name="playlist_cache_saved">Сохранено на устройстве</string>
+    <string name="playlist_cache_progress">Сохранение %1$d из %2$d</string>
+    <string name="playlist_cache_cancel">Отменить сохранение</string>
+    <string name="playlist_cache_done">Сохранено на устройство</string>
+    <string name="playlist_cache_failed">Не удалось сохранить на устройство</string>
+    <string name="mix_cache_save">Сохранить подборку</string>
+    <string name="queue_cache_save">Сохранить очередь</string>
+    <string name="queue_reorder">Потяните, чтобы переставить</string>
+    <string name="queue_now_playing">Сейчас играет</string>
+    <string name="mix_detail_missing">Не удалось открыть подборку</string>
+    <string name="mix_detail_empty">В этой подборке пока нет треков</string>
+    <string name="mix_detail_title">Подборка</string>
 </resources>

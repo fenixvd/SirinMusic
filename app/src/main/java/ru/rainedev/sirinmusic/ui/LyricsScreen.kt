@@ -2,6 +2,7 @@ package ru.rainedev.sirinmusic.ui
 
 import ru.rainedev.sirinmusic.R
 import ru.rainedev.sirinmusic.strings
+import ru.rainedev.sirinmusic.userMessage
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
@@ -19,7 +20,8 @@ import ru.rainedev.sirinmusic.data.*
 import ru.rainedev.sirinmusic.playback.PlayerUi
 
 @Composable
-fun LyricsScreen(api: MusikApi, player: PlayerUi, onSeek: (Double) -> Unit, contentPadding: PaddingValues, connectionKey: String) {
+fun LyricsScreen(api: MusikApi, player: PlayerUi, onSeek: (Double) -> Unit, contentPadding: PaddingValues, connectionKey: String,
+    store: ru.rainedev.sirinmusic.data.LocalLibraryStore? = null) {
     val id = player.current?.key
     var lyrics by remember(id, connectionKey) { mutableStateOf<Lyrics?>(null) }
     var loading by remember(id, connectionKey) { mutableStateOf(id != null) }
@@ -32,9 +34,15 @@ fun LyricsScreen(api: MusikApi, player: PlayerUi, onSeek: (Double) -> Unit, cont
     LaunchedEffect(api, connectionKey, id, retry) {
         if (id == null) return@LaunchedEffect
         loading = true; error = null; lyrics = null
-        try { lyrics = api.lyrics(id) }
-        catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = e.message ?: strings(R.string.lyrics_screen_1) }
+        try {
+            val loaded = api.lyrics(id)
+            lyrics = loaded
+            store?.saveLyrics(id, loaded)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            lyrics = store?.lyrics(id)
+            if (lyrics == null) error = e.userMessage(R.string.lyrics_screen_1)
+        }
         finally { loading = false }
     }
     val lines = remember(lyrics) { parseLrc(lyrics?.syncedLyrics.orEmpty()) }

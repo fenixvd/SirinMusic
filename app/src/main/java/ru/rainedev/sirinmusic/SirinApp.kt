@@ -24,9 +24,16 @@ class SirinApp : Application(), SingletonImageLoader.Factory {
 
     val audioCache by lazy { ru.rainedev.sirinmusic.playback.AudioCache(this) }
 
+    val libraryStore by lazy { ru.rainedev.sirinmusic.data.LocalLibraryStore(this) }
+    val libraryOutbox by lazy { ru.rainedev.sirinmusic.data.LibraryOutbox(java.io.File(filesDir, "library/outbox.json")) }
+    val playbackOutbox by lazy { ru.rainedev.sirinmusic.playback.PlaybackOutbox(java.io.File(filesDir, "library/playback-outbox.json")) }
+    val networkMonitor by lazy { ru.rainedev.sirinmusic.data.NetworkMonitor(this) }
+
     val settings: Settings by lazy { Settings(this) }
     val api: MusikApi by lazy { MusikApi(settings) }
-    val playback: PlaybackController by lazy { PlaybackController(this, api, settings) }
+    val playback: PlaybackController by lazy {
+        PlaybackController(this, api, settings, libraryStore, playbackOutbox, networkMonitor)
+    }
 
     /**
      * Coil сам заголовки не подставит, а /api/artwork закрыт авторизацией —

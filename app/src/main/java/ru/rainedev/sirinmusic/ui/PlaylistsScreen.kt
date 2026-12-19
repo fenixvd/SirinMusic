@@ -3,6 +3,7 @@ package ru.rainedev.sirinmusic.ui
 import ru.rainedev.sirinmusic.trackCount
 import ru.rainedev.sirinmusic.R
 import ru.rainedev.sirinmusic.strings
+import ru.rainedev.sirinmusic.userMessage
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -10,9 +11,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.*
@@ -25,6 +29,8 @@ import ru.rainedev.sirinmusic.PlaylistDraft
 import ru.rainedev.sirinmusic.AppState
 import ru.rainedev.sirinmusic.data.Playlist
 import ru.rainedev.sirinmusic.data.MusikApi
+import ru.rainedev.sirinmusic.data.playlistOnDevice
+import ru.rainedev.sirinmusic.playback.PlayerUi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -34,10 +40,10 @@ fun PlaylistsScreen(state: AppState, artworkUrl: (String?, Int) -> String?, onOp
     LazyVerticalGrid(columns = GridCells.Adaptive(360.dp), contentPadding = contentPadding) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Button(onClick = onCreate, enabled = "playlist-mutation" !in state.busy) {
+                Button(onClick = onCreate, enabled = "playlist-mutation" !in state.busy && !state.offline) {
                     Icon(Icons.Rounded.Add, null); Text(strings(R.string.playlists_screen_1), Modifier.padding(start = 8.dp))
                 }
-                IconButton(onClick = onRefresh, enabled = !state.playlistsLoading) { Icon(Icons.Rounded.Refresh, strings(R.string.playlists_screen_2)) }
+                IconButton(onClick = onRefresh, enabled = !state.playlistsLoading && !state.offline) { Icon(Icons.Rounded.Refresh, strings(R.string.playlists_screen_2)) }
             }
         }
         if (state.playlistsLoading) item(span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -51,16 +57,35 @@ fun PlaylistsScreen(state: AppState, artworkUrl: (String?, Int) -> String?, onOp
 }
 
 @Composable
-fun PlaylistDetailScreen(state: AppState, artworkUrl: (String?, Int) -> String?, onPlay: (Long, Int) -> Unit,
+fun PlaylistDetailScreen(state: AppState, player: PlayerUi, artworkUrl: (String?, Int) -> String?, onPlay: (Long, Int) -> Unit,
     onEdit: (Playlist) -> Unit, onDelete: (Long) -> Unit, onRemove: (Long, String) -> Unit,
-    onMove: (Playlist, Int, Int) -> Unit, onAdd: () -> Unit, onRetry: () -> Unit, contentPadding: PaddingValues) {
+    onMove: (Playlist, Int, Int) -> Unit, onReorder: (Playlist, Int, Int) -> Unit, onAdd: () -> Unit, onRetry: () -> Unit, contentPadding: PaddingValues,
+    onCache: (Long) -> Unit = {}, onCancelCache: () -> Unit = {}) {
     var deleting by rememberSaveable { mutableStateOf(false) }
-    val p = state.playlist
+    val p = state.playlist?.let { playlistOnDevice(it, state.cachedTrackIds, state.offline) }
     val busy = "playlist-mutation" in state.busy
-    LazyColumn(contentPadding = contentPadding) {
+    val cache = state.playlistCache?.takeIf { it.key == ru.rainedev.sirinmusic.playback.playlistCacheKey(state.playlist?.id ?: -1) }
+    val playable = state.playlist?.tracks.orEmpty().filter { it.trackId > 0 && !it.unresolved }
+    val fullyCached = playable.isNotEmpty() && playable.all { it.trackId in state.cachedTrackIds }
+    val currentId = player.current?.key
+    val currentIndex = p?.tracks?.indexOfFirst { currentId != null && it.trackId == currentId } ?: -1
+    val listState = rememberLazyListState()
+    val reorder = rememberQueueReorderState()
+    val shown = p?.tracks?.let { reorder.shown(it) }.orEmpty()
+    val rowHeight = queueRowHeightPx()
+    val reorderable = p != null && p.type != "smart" && p.tracks.size > 1
+    val headerCount = 1 + if (state.playlistLoading) 1 else 0
+    val pinned = rememberPinnedCurrent(listState, if (currentIndex >= 0) currentIndex + headerCount else -1)
+    val currentItem = p?.tracks?.getOrNull(currentIndex)
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, contentPadding = contentPadding) {
         if (state.playlistLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (p == null && !state.playlistLoading) item {
-            EmptyState(strings(R.string.playlists_screen_9), strings(R.string.playlists_screen_10))
+            EmptyState(
+                if (state.offline) strings(R.string.offline_playlist_missing) else strings(R.string.playlists_screen_9),
+                if (state.offline) strings(R.string.offline_library_empty_hint) else strings(R.string.playlists_screen_10),
+            )
             TextButton(onClick = onRetry, modifier = Modifier.padding(horizontal = 16.dp)) { Text(strings(R.string.lyrics_screen_8)) }
         }
         if (p != null) {
@@ -73,30 +98,78 @@ fun PlaylistDetailScreen(state: AppState, artworkUrl: (String?, Int) -> String?,
                         Button(onClick = { onPlay(p.id, 0) }, enabled = p.tracks.any { it.trackId > 0 && !it.unresolved }) {
                             Icon(Icons.Rounded.PlayArrow, null); Text(strings(R.string.playlists_screen_11))
                         }
-                        if (p.editable) IconButton(onClick = onAdd, enabled = !busy) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, strings(R.string.main_activity_9)) }
-                        if (p.type != "generated") IconButton(onClick = { onEdit(p) }, enabled = !busy) { Icon(Icons.Rounded.Edit, strings(R.string.playlists_screen_12)) }
-                        IconButton(onClick = { deleting = true }, enabled = !busy) { Icon(Icons.Rounded.DeleteOutline, strings(R.string.playlists_screen_13)) }
+                        if (!state.offline) {
+                            if (cache?.running == true) {
+                                IconButton(onClick = onCancelCache) { Icon(Icons.Rounded.Close, strings(R.string.playlist_cache_cancel)) }
+                            } else {
+                                IconButton(onClick = { onCache(p.id) }, enabled = playable.isNotEmpty()) {
+                                    Icon(if (fullyCached) Icons.Rounded.OfflinePin else Icons.Rounded.Download,
+                                        if (fullyCached) strings(R.string.playlist_cache_saved) else strings(R.string.playlist_cache_save))
+                                }
+                            }
+                        }
+                        if (p.editable && !state.offline) IconButton(onClick = onAdd, enabled = !busy) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, strings(R.string.main_activity_9)) }
+                        if (p.type != "generated" && !state.offline) IconButton(onClick = { onEdit(state.playlist ?: p) }, enabled = !busy) { Icon(Icons.Rounded.Edit, strings(R.string.playlists_screen_12)) }
+                        if (!state.offline) IconButton(onClick = { deleting = true }, enabled = !busy) { Icon(Icons.Rounded.DeleteOutline, strings(R.string.playlists_screen_13)) }
+                    }
+                    if (cache?.running == true) {
+                        Text(strings(R.string.playlist_cache_progress, cache.done, cache.total),
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                        LinearProgressIndicator(progress = { if (cache.total == 0) 0f else cache.done / cache.total.toFloat() },
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    } else if (fullyCached) {
+                        Text(strings(R.string.playlist_cache_saved), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             }
-            if (p.tracks.isEmpty()) item { EmptyState(strings(R.string.playlists_screen_14), strings(R.string.playlists_screen_15)) }
-            itemsIndexed(p.tracks, key = { _, t -> t.itemId }) { index, item ->
+            if (p.tracks.isEmpty()) item {
+                EmptyState(
+                    if (state.offline) strings(R.string.offline_playlist_empty) else strings(R.string.playlists_screen_14),
+                    if (state.offline) strings(R.string.offline_library_empty_hint) else strings(R.string.playlists_screen_15),
+                )
+            }
+            itemsIndexed(shown, key = { _, t -> t.itemId }) { index, item ->
                 var menu by remember { mutableStateOf(false) }
                 val t = item.asTrack()
-                RowCard(if (t.ready) artworkUrl(t.artworkPath, 96) else null, t.title ?: strings(R.string.playlists_screen_16),
-                    listOfNotNull(t.artist, if (!t.ready) strings(R.string.playlists_screen_17) else null).joinToString(" · "),
-                    trailing = if (p.editable) ({
+                val sourceIndex = if (reorder.dragging) reorder.order.getOrElse(index) { index } else index
+                QueueTrackRow(
+                    artworkUrl = if (t.ready) artworkUrl(t.artworkPath, 96) else null,
+                    title = t.title ?: strings(R.string.playlists_screen_16),
+                    subtitle = listOfNotNull(t.artist, if (!t.ready) strings(R.string.playlists_screen_17) else null).joinToString(" · "),
+                    current = currentId != null && t.key == currentId,
+                    reorderable = reorderable && !busy,
+                    dragging = reorder.draggingIndex == index,
+                    dragOffset = reorder.dragOffset,
+                    trailing = if (p.editable && !state.offline) ({
                         IconButton(onClick = { menu = true }, enabled = !busy) { Icon(Icons.Rounded.MoreVert, strings(R.string.playlists_screen_18)) }
                         DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text(strings(R.string.playlists_screen_19)) }, enabled = index > 0, onClick = { menu = false; onMove(p, index, -1) })
-                            DropdownMenuItem(text = { Text(strings(R.string.playlists_screen_20)) }, enabled = index < p.tracks.lastIndex, onClick = { menu = false; onMove(p, index, 1) })
+                            DropdownMenuItem(text = { Text(strings(R.string.playlists_screen_19)) }, enabled = sourceIndex > 0, onClick = { menu = false; onMove(p, sourceIndex, -1) })
+                            DropdownMenuItem(text = { Text(strings(R.string.playlists_screen_20)) }, enabled = sourceIndex < p.tracks.lastIndex, onClick = { menu = false; onMove(p, sourceIndex, 1) })
                             DropdownMenuItem(text = { Text(strings(R.string.playlists_screen_21)) }, onClick = { menu = false; onRemove(p.id, item.itemId) })
                         }
                     }) else null,
                     // Server indexes only resolved tracks. Imported unresolved rows cannot shift playback.
-                    onClick = { if (t.ready) onPlay(p.id, p.tracks.take(index).count { it.trackId > 0 }) })
+                    onClick = { if (t.ready) onPlay(p.id, p.tracks.take(sourceIndex).count { it.trackId > 0 }) },
+                    onDragStart = { reorder.begin(index, p.tracks.size) },
+                    onDrag = { reorder.drag(it, rowHeight) },
+                    onDragEnd = { reorder.end()?.let { (from, to) -> onReorder(p, from, to) } },
+                )
             }
         }
+    }
+    if (currentItem != null) {
+        val t = currentItem.asTrack()
+        Box(Modifier.padding(top = contentPadding.calculateTopPadding())) {
+            PinnedCurrentTrack(
+                visible = pinned && !reorder.dragging,
+                artworkUrl = if (t.ready) artworkUrl(t.artworkPath, 96) else null,
+                title = t.title ?: strings(R.string.queue_now_playing),
+                subtitle = t.artist,
+                onClick = { scope.launch { listState.animateScrollToItem(currentIndex + headerCount) } },
+            )
+        }
+    }
     }
     if (deleting && p != null) AlertDialog(onDismissRequest = { deleting = false }, title = { Text(strings(R.string.playlists_screen_22, p.name)) },
         text = { Text(strings(R.string.playlists_screen_23)) },
@@ -133,7 +206,7 @@ internal fun PlaylistEditor(draft: PlaylistDraft, saving: Boolean, api: MusikApi
                     scope.launch {
                         try { previewCount = api.previewSmartPlaylist(draft.ruleJson).count }
                         catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { previewError = e.message ?: strings(R.string.smart_playlist_preview_failed) }
+                        catch (e: Exception) { previewError = e.userMessage(R.string.smart_playlist_preview_failed) }
                         finally { previewing = false }
                     }
                 }) { Text(strings(R.string.smart_playlist_preview)) }

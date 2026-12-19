@@ -91,6 +91,8 @@ data class Mix(
     val today: Boolean = false,
     val ready: Boolean = true,
     val position: Int? = null,
+    @SerialName("playlist_id") val playlistId: Long? = null,
+    val special: String? = null,
 )
 
 @Serializable

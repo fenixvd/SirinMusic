@@ -2,6 +2,7 @@ package ru.rainedev.sirinmusic
 
 import ru.rainedev.sirinmusic.R
 import ru.rainedev.sirinmusic.strings
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
@@ -9,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import ru.rainedev.sirinmusic.ui.ColorPicker
 import ru.rainedev.sirinmusic.ui.SettingsMenu
 import ru.rainedev.sirinmusic.ui.SettingsPage
+import ru.rainedev.sirinmusic.ui.settingsTransition
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
@@ -26,6 +28,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -80,14 +83,26 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, strings(R.string.about_activity_2))
         }
     }) }, snackbarHost = { SnackbarHost(snack) }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+        val density = LocalDensity.current
+        AnimatedContent(
+            targetState = activePage,
+            modifier = Modifier.fillMaxSize().padding(padding),
+            transitionSpec = {
+                val from = initialState
+                val to = targetState
+                val forward = to != null && (from == null || to.ordinal >= from.ordinal)
+                with(density) { settingsTransition(forward) }
+            },
+            label = "settings-page",
+        ) { shownPage ->
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Row(Modifier.widthIn(max = 1120.dp).fillMaxSize()) {
-            if (wide || activePage == null) {
+            if (wide || shownPage == null) {
                 Column(Modifier.then(if (wide) Modifier.width(320.dp) else Modifier.weight(1f))
                     .verticalScroll(rememberScrollState()).padding(16.dp)) {
                     Text(strings(R.string.settings_activity_1), style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.padding(bottom = 16.dp))
-                    SettingsMenu(activePage, { pageName = it.name },
+                    SettingsMenu(shownPage, { pageName = it.name },
                         onAccount = { app.startActivity(android.content.Intent(app, AccountActivity::class.java)
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) },
                         onServer = { app.startActivity(android.content.Intent(app, ServerSettingsActivity::class.java)
@@ -97,9 +112,9 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) })
                 }
             }
-            if (activePage != null) key(activePage) {
+            if (shownPage != null) key(shownPage) {
             Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).imePadding().padding(24.dp)) {
-            if (activePage == SettingsPage.APPEARANCE) {
+            if (shownPage == SettingsPage.APPEARANCE) {
             Text(strings(R.string.language_title), style = MaterialTheme.typography.titleMedium)
             Text(strings(R.string.language_summary), style = MaterialTheme.typography.bodySmall)
             val language = AppLanguage.selection(activity)
@@ -140,7 +155,7 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
                 }
             }
             }
-            if (activePage == SettingsPage.APP) {
+            if (shownPage == SettingsPage.APP) {
             ListItem(headlineContent = { Text(strings(R.string.settings_caching_1)) },
                 supportingContent = { Text(strings(R.string.settings_caching_2)) },
                 trailingContent = { Switch(checked = cacheSettings.cacheMusic,
@@ -173,11 +188,46 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
                         label = { Text(android.text.format.Formatter.formatShortFileSize(app, bytes)) })
                 }
             }
+            var customLimit by rememberSaveable(cacheSettings.limitBytes) {
+                mutableStateOf(cacheLimitGbText(cacheSettings.limitBytes))
+            }
+            var customLimitError by rememberSaveable { mutableStateOf(false) }
+            fun applyCustomLimit() {
+                val bytes = parseCacheLimitGb(customLimit)
+                if (bytes == null) {
+                    customLimitError = true
+                } else {
+                    customLimitError = false
+                    app.settings.setCacheSettings(cacheSettings.copy(limitBytes = bytes))
+                    scope.launch { app.audioCache.trimTo(bytes) }
+                }
+            }
+            Text(strings(R.string.settings_caching_custom), style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 16.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = customLimit,
+                    onValueChange = { customLimit = it; customLimitError = false },
+                    label = { Text(strings(R.string.settings_caching_custom_gb)) },
+                    singleLine = true,
+                    enabled = cacheSettings.limitBytes != 0L,
+                    isError = customLimitError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = ::applyCustomLimit, enabled = cacheSettings.limitBytes != 0L) {
+                    Text(strings(R.string.settings_caching_custom_apply))
+                }
+            }
+            if (customLimitError) Text(strings(R.string.settings_caching_custom_invalid),
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp))
             Text(strings(if (cacheSettings.limitBytes == 0L) R.string.settings_caching_unlimited_summary else R.string.settings_caching_6),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 8.dp))
             }
-            if (activePage == SettingsPage.STORAGE) {
+            if (shownPage == SettingsPage.STORAGE) {
             Text(strings(R.string.settings_activity_10), style = MaterialTheme.typography.titleLarge)
             Text(strings(R.string.settings_activity_11, android.text.format.Formatter.formatShortFileSize(app, cacheBytes)),
                 Modifier.padding(top = 12.dp))
@@ -215,7 +265,7 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
             }, modifier = Modifier.padding(top = 12.dp)) { Text(if (clearingAudio) strings(R.string.settings_activity_15) else strings(R.string.settings_activity_28)) }
 
             }
-            if (activePage == SettingsPage.CONNECTION) {
+            if (shownPage == SettingsPage.CONNECTION) {
             Text(strings(R.string.settings_activity_17), style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(url, { url = it; error = null }, label = { Text(strings(R.string.server_settings_activity_10)) }, singleLine = true,
                 enabled = !checking, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -240,7 +290,7 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
                             app.playback.stop(); app.settings.setConnection(draft.baseUrl, draft.token)
                             snack.showSnackbar(strings(R.string.settings_activity_21))
                         } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { error = e.message ?: strings(R.string.settings_activity_22) }
+                        catch (e: Exception) { error = e.userMessage(R.string.settings_activity_22) }
                         finally { checking = false }
                     }
                 }
@@ -248,6 +298,7 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
             }
             }
             }
+        }
         }
         }
     }

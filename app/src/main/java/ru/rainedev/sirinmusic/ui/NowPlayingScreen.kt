@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -40,6 +43,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -49,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.rainedev.sirinmusic.playback.PlayerUi
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NowPlayingScreen(
     ui: PlayerUi,
@@ -59,6 +65,7 @@ fun NowPlayingScreen(
     onFavorite: () -> Unit,
     onSeek: (Double) -> Unit,
     onJump: (Long, Int) -> Unit,
+    onReorder: (Int, Int) -> Unit = { _, _ -> },
     contentPadding: PaddingValues,
     onLike: () -> Unit,
     onLyrics: () -> Unit,
@@ -67,6 +74,8 @@ fun NowPlayingScreen(
     onToggleRepeat: () -> Unit,
     favoriteBusy: Boolean,
     onPrevious: () -> Unit,
+    onCacheQueue: () -> Unit = {},
+    cacheEnabled: Boolean = true,
 ) {
     val track = ui.current
     val seekKey = ui.sessionId to track
@@ -178,37 +187,68 @@ fun NowPlayingScreen(
                         tint = if (ui.repeatOne || ui.repeatAll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Row {
-                TextButton(onClick = onLyrics, enabled = track != null) { Text(strings(R.string.main_activity_7)) }
-                TextButton(onClick = onAddToPlaylist, enabled = track != null) { Text(strings(R.string.now_playing_screen_4)) }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                TextButton(onClick = onLyrics, enabled = track != null) {
+                    Text(strings(R.string.main_activity_7), maxLines = 1)
+                }
+                TextButton(onClick = onAddToPlaylist, enabled = track != null) {
+                    Text(strings(R.string.now_playing_screen_4), maxLines = 1)
+                }
                 // Радио от трека имеет смысл только вне радио: в radio-сессии кнопки нет.
                 if (ui.fixed && track != null) {
-                    TextButton(onClick = onRadioFromTrack) { Text(strings(R.string.now_playing_screen_9)) }
+                    TextButton(onClick = onRadioFromTrack) {
+                        Text(strings(R.string.now_playing_screen_9), maxLines = 1)
+                    }
+                }
+                if (cacheEnabled && ui.fixed && track != null) {
+                    TextButton(onClick = onCacheQueue) {
+                        Text(strings(R.string.queue_cache_save), maxLines = 1)
+                    }
                 }
             }
             }
         }
     }
 
-    val queue: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
+    val currentId = track?.key
+    val currentIndex = currentTrackIndex(ui.queue.map { it.key }, currentId)
+    val reorder = rememberQueueReorderState()
+    val shownQueue = reorder.shown(ui.queue)
+    val rowHeight = queueRowHeightPx()
+    val reorderable = ui.fixed && ui.queue.size > 1
+    fun queueItems(headerCount: Int): androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
         if (ui.queue.isNotEmpty()) {
-            // Тонкая полоса отделяет зону плеера от списка очереди.
             item { HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) }
             item { SectionTitle(if (ui.fixed) strings(R.string.now_playing_screen_5) else strings(R.string.now_playing_screen_6)) }
-            itemsIndexed(ui.queue, key = { index, t -> "$index:${t.key}" }) { index, t ->
-                RowCard(
+            itemsIndexed(shownQueue, key = { index, t -> "${reorder.order.getOrElse(index) { index }}:${t.key}" }) { index, t ->
+                val sourceIndex = if (reorder.dragging) reorder.order.getOrElse(index) { index } else index
+                QueueTrackRow(
                     artworkUrl = artworkUrl(t.artworkPath, 96),
                     title = t.title ?: "—",
                     subtitle = listOfNotNull(t.artist, trackWhyLabel(t)).joinToString(" · "),
                     subtitleMaxLines = Int.MAX_VALUE,
-                    onClick = { onJump(t.key, t.position ?: index) },
+                    current = t.key == currentId,
+                    reorderable = reorderable,
+                    dragging = reorder.draggingIndex == index,
+                    dragOffset = reorder.dragOffset,
+                    onClick = { onJump(t.key, sourceIndex) },
+                    onDragStart = { reorder.begin(index, ui.queue.size) },
+                    onDrag = { reorder.drag(it, rowHeight) },
+                    onDragEnd = { reorder.end()?.let { (from, to) -> onReorder(from, to) } },
                 )
             }
         }
         if (ui.queue.isEmpty()) item { Text(strings(R.string.now_playing_screen_7), Modifier.padding(24.dp)) }
     }
+    val currentTrack = ui.queue.getOrNull(currentIndex) ?: track
     BoxWithConstraints(Modifier.fillMaxSize().padding(contentPadding)) {
         if (maxWidth >= 840.dp) {
+            val queueState = rememberLazyListState()
+            val pinned = rememberPinnedCurrent(queueState, if (currentIndex >= 0) currentIndex + 2 else -1)
+            val scope = rememberCoroutineScope()
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
@@ -216,13 +256,29 @@ fun NowPlayingScreen(
                     }
                     controls()
                 }
-                LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(vertical = 24.dp), content = queue)
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    LazyColumn(Modifier.fillMaxSize(), state = queueState, contentPadding = PaddingValues(vertical = 24.dp), content = queueItems(2))
+                    if (currentTrack != null) Box(Modifier.padding(top = 24.dp)) {
+                        PinnedCurrentTrack(pinned && !reorder.dragging, artworkUrl(currentTrack.artworkPath, 96),
+                            currentTrack.title ?: strings(R.string.queue_now_playing), currentTrack.artist,
+                            onClick = { scope.launch { queueState.animateScrollToItem((currentIndex + 2).coerceAtLeast(0)) } })
+                    }
+                }
             }
         } else {
+            val listState = rememberLazyListState()
+            val headerCount = 3
+            val pinned = rememberPinnedCurrent(listState, if (currentIndex >= 0) currentIndex + headerCount else -1)
+            val scope = rememberCoroutineScope()
             Column(Modifier.fillMaxSize()) {
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    item { information() }
-                    queue()
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(Modifier.fillMaxSize(), state = listState, horizontalAlignment = Alignment.CenterHorizontally) {
+                        item { information() }
+                        queueItems(headerCount)()
+                    }
+                    if (currentTrack != null) PinnedCurrentTrack(pinned && !reorder.dragging, artworkUrl(currentTrack.artworkPath, 96),
+                        currentTrack.title ?: strings(R.string.queue_now_playing), currentTrack.artist,
+                        onClick = { scope.launch { listState.animateScrollToItem((currentIndex + headerCount).coerceAtLeast(0)) } })
                 }
                 controls()
             }

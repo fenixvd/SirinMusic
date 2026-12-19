@@ -1,6 +1,7 @@
 package ru.rainedev.sirinmusic
 
 import ru.rainedev.sirinmusic.data.*
+import ru.rainedev.sirinmusic.playback.CollectionCacheProgress
 
 // Ratings are session feedback; hearts are persistent server favorites.
 data class AppState(
@@ -21,6 +22,11 @@ data class AppState(
     val playlistState: PlaylistState = PlaylistState(),
     val operations: Set<String> = emptySet(),
     val message: String? = null,
+    val offline: Boolean = false,
+    val cachedTrackIds: Set<Long> = emptySet(),
+    val playlistCache: CollectionCacheProgress? = null,
+    val cachedCollections: Set<String> = emptySet(),
+    val mixDetail: MixDetailState = MixDetailState(),
 ) {
     val checking get() = loginState.checking
     val loginError get() = loginState.error

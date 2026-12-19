@@ -203,6 +203,10 @@
     <string name="settings_caching_unlimited_summary">Downloaded music stays in the cache until you clear it or turn off unlimited caching.</string>
     <string name="settings_caching_unlimited_enable">Enable</string>
     <string name="settings_caching_unlimited_cancel">Cancel</string>
+    <string name="settings_caching_custom">Custom limit</string>
+    <string name="settings_caching_custom_gb">Limit, GB</string>
+    <string name="settings_caching_custom_apply">Apply</string>
+    <string name="settings_caching_custom_invalid">Enter a size from 0.1 to 512 GB</string>
     <string name="repeat_one">Repeat track</string>
     <string name="repeat_all">Repeat playlist</string>
     <string name="smart_playlist_title">Smart playlist</string>
@@ -363,7 +367,7 @@
     <string name="now_playing_screen_2">Previous track</string>
     <string name="now_playing_screen_3">Dislike</string>
     <string name="now_playing_screen_4">Add to playlist</string>
-    <string name="now_playing_screen_5">Playlist tracks</string>
+    <string name="now_playing_screen_5">Tracks in this list</string>
     <string name="now_playing_screen_6">Up next</string>
     <string name="now_playing_screen_7">Queue is empty</string>
     <string name="now_playing_screen_8">Repeat track</string>
@@ -583,4 +587,25 @@
     <string name="about_musik_link">musik on GitHub</string>
     <string name="privacy_policy_open_failed">Could not open the browser. Visit https://rainedev.ru/en/sirin/privacy/</string>
     <string name="browser_open_failed">No app is available to open this link.</string>
+    <string name="offline_banner">No network. Songs saved on this device are shown.</string>
+    <string name="offline_need_server">This action needs the server.</string>
+    <string name="offline_track_unavailable">This track is not saved for offline listening.</string>
+    <string name="offline_radio_unavailable">Radio is unavailable without a network.</string>
+    <string name="offline_library_empty">No songs are saved on this device yet</string>
+    <string name="offline_library_empty_hint">While online, save a playlist or mix to this device. Played tracks are cached automatically.</string>
+    <string name="offline_playlist_empty">This playlist has no songs saved on the device</string>
+    <string name="offline_playlist_missing">This playlist is not saved on the device yet</string>
+    <string name="playlist_cache_save">Save to device</string>
+    <string name="playlist_cache_saved">Saved on device</string>
+    <string name="playlist_cache_progress">Saving %1$d of %2$d</string>
+    <string name="playlist_cache_cancel">Cancel saving</string>
+    <string name="playlist_cache_done">Saved on this device</string>
+    <string name="playlist_cache_failed">Could not save to this device</string>
+    <string name="mix_cache_save">Save mix</string>
+    <string name="queue_cache_save">Save queue</string>
+    <string name="queue_reorder">Drag to reorder</string>
+    <string name="queue_now_playing">Now playing</string>
+    <string name="mix_detail_missing">Could not open this mix</string>
+    <string name="mix_detail_empty">This mix has no tracks yet</string>
+    <string name="mix_detail_title">Mix</string>
 </resources>

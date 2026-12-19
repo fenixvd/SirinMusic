@@ -75,11 +75,13 @@ fun TwoLine(
     subtitle: String?,
     modifier: Modifier = Modifier,
     subtitleMaxLines: Int = 1,
+    titleColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
 ) {
     Column(modifier) {
         Text(
             title,
             style = MaterialTheme.typography.bodyLarge,
+            color = titleColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -111,13 +113,14 @@ fun RowCard(
     subtitle: String?,
     fallbackArtworkUrl: String? = null,
     subtitleMaxLines: Int = 1,
+    selected: Boolean = false,
     trailing: @Composable (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
     ) {
         Row(
             modifier = Modifier
@@ -130,6 +133,7 @@ fun RowCard(
                 title = title,
                 subtitle = subtitle,
                 subtitleMaxLines = subtitleMaxLines,
+                titleColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = 12.dp),

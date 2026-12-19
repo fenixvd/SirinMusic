@@ -3,9 +3,11 @@ package ru.rainedev.sirinmusic
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
+import ru.rainedev.sirinmusic.data.LocalLibraryStore
 import ru.rainedev.sirinmusic.data.Playlist
 import ru.rainedev.sirinmusic.data.PlaylistItem
 import ru.rainedev.sirinmusic.data.PlaylistRepository
+import java.io.File
 
 class PlaylistControllerTest : LocalizedTest() {
     private class Repository : PlaylistRepository {
@@ -97,7 +99,7 @@ class PlaylistControllerTest : LocalizedTest() {
     @Test fun failedRefreshAfterConfirmedCreationDoesNotOfferDuplicateCreation() = runBlocking {
         val repo = Repository()
         val messages = mutableListOf<String>()
-        val controller = PlaylistController(this, repo, messages::add)
+        val controller = PlaylistController(this, repo, onMessage = messages::add)
         repo.list = { error("Refresh failed") }
         controller.edit(); controller.changeName("New")
         controller.save()!!.join(); yield()
@@ -136,7 +138,7 @@ class PlaylistControllerTest : LocalizedTest() {
     @Test fun deletionIsReportedOnlyAfterSuccessfulWriteEvenWhenRefreshFails() = runBlocking {
         val repo = Repository()
         val messages = mutableListOf<String>()
-        val controller = PlaylistController(this, repo, messages::add)
+        val controller = PlaylistController(this, repo, onMessage = messages::add)
         controller.load().join(); controller.open(1).join()
         repo.beforeWrite = { error("Cannot delete") }
         controller.delete(1)!!.join()
@@ -158,7 +160,7 @@ class PlaylistControllerTest : LocalizedTest() {
     @Test fun failedDetailLoadDoesNotReportDeletionAndCanBeRetried() = runBlocking {
         val repo = Repository()
         val messages = mutableListOf<String>()
-        val controller = PlaylistController(this, repo, messages::add)
+        val controller = PlaylistController(this, repo, onMessage = messages::add)
         repo.get = { error("Unavailable") }
         controller.open(1).join()
         assertNull(controller.state.value.playlist)
@@ -242,5 +244,24 @@ class PlaylistControllerTest : LocalizedTest() {
         controller.move(p, 0, 1)!!.join()
         assertEquals(listOf("second", "first"), repo.reordered)
         assertEquals(1, repo.writes)
+        val three = Playlist(id = 1, tracks = listOf(PlaylistItem("a", 1), PlaylistItem("b", 2), PlaylistItem("c", 3)))
+        repo.rows = listOf(three)
+        controller.reorder(three, 0, 2)!!.join()
+        assertEquals(listOf("b", "c", "a"), repo.reordered)
+    }
+
+    @Test fun offlineOpenUsesSavedPlaylistDetail() = runBlocking {
+        val root = File.createTempFile("library", "").apply { delete(); mkdirs() }
+        val store = LocalLibraryStore(root)
+        store.bind("conn")
+        store.savePlaylist(Playlist(id = 1, name = "Saved", tracks = listOf(PlaylistItem("a", 7, title = "One"))))
+        val repo = Repository()
+        repo.get = { error("offline") }
+        val controller = PlaylistController(this, repo, store, online = { false }, onMessage = { fail(it) })
+        controller.open(1).join()
+        assertEquals("Saved", controller.state.value.playlist?.name)
+        assertEquals(7L, controller.state.value.playlist?.tracks?.single()?.trackId)
+        root.deleteRecursively()
+        Unit
     }
 }

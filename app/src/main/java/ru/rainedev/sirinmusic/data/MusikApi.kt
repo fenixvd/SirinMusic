@@ -151,7 +151,13 @@ class MusikApi(private val settings: ConnectionSettings) {
     fun compatibleStreamUrl(track: Track): String = url(track.streamPath).toHttpUrlOrNull()!!
         .newBuilder().setQueryParameter("q", "mp3").build().toString()
 
-    suspend fun playMix(kind: String): RadioStart = post("/api/mixes/$kind/play")
+    suspend fun playMix(kind: String, index: Int = 0): RadioStart =
+        post("/api/mixes/$kind/play", """{"start_index":$index}""")
+
+    suspend fun playTracks(ids: List<Long>, index: Int, name: String): RadioStart =
+        post("/api/play", """{"track_ids":[${ids.joinToString(",")}],"start_index":$index,"name":${quote(name)}}""")
+
+    suspend fun later(): LaterReply = get("/api/later")
 
     suspend fun playTrack(trackId: Long): RadioStart = post("/api/play", """{"track_id":$trackId}""")
 

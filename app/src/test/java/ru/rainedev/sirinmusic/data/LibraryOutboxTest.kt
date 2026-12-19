@@ -1,0 +1,20 @@
+package ru.rainedev.sirinmusic.data
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class LibraryOutboxTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun queuedMutationsFlushInOrder() = runBlocking {
+        val outbox = LibraryOutbox(folder.newFile("library-outbox.json").also { it.delete() })
+        outbox.enqueue(LibraryMutation("favorite_track", trackId = 4))
+        outbox.enqueue(LibraryMutation("playlist_add", playlistId = 2, trackId = 4))
+        assertEquals(listOf("favorite_track", "playlist_add"), outbox.pending().map { it.type })
+        outbox.replace(outbox.pending().drop(1))
+        assertEquals("playlist_add", outbox.pending().single().type)
+    }
+}

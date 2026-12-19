@@ -3,6 +3,7 @@ package ru.rainedev.sirinmusic.ui
 import ru.rainedev.sirinmusic.dayCount
 import ru.rainedev.sirinmusic.trackCount
 import ru.rainedev.sirinmusic.R
+import ru.rainedev.sirinmusic.isRawConnectionMessage
 import ru.rainedev.sirinmusic.strings
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -36,7 +37,9 @@ internal fun ProfileSection(title: String, icon: ImageVector, content: @Composab
 
 @Composable
 internal fun ProfileError(state: AppState, key: String) {
-    state.profileErrors[key]?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    state.profileErrors[key]
+        ?.takeUnless { state.offline && (it.isRawConnectionMessage() || it == strings(R.string.app_view_model_21)) }
+        ?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 }
 
 @Composable
