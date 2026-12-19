@@ -33,6 +33,7 @@ class AppViewModel(
     private val libraryOutbox: LibraryOutbox,
     private val network: NetworkMonitor,
     private val audioCache: AudioCache,
+    private val artworkCache: ru.rainedev.sirinmusic.data.ArtworkCache,
 ) : ViewModel() {
     private val _state = MutableStateFlow(AppState(loggedIn = settings.isConfigured))
     val state = _state.asStateFlow()
@@ -481,6 +482,12 @@ class AppViewModel(
             tracks.forEachIndexed { index, track ->
                 currentCoroutineContext().ensureActive()
                 audioCache.download(api.url(track.streamPath), upstream)
+                listOf(96, 640).forEach { width ->
+                    val path = track.artworkPath
+                    networkArtworkUrl(path, width)?.let { url ->
+                        runCatching { artworkCache.ensure(api.client, url, path, width) }
+                    }
+                }
                 _state.update { it.copy(playlistCache = CollectionCacheProgress(key, index + 1, tracks.size)) }
                 refreshCachedTracks()
             }
@@ -535,15 +542,41 @@ class AppViewModel(
                 cachedTrackIds(tracks, { api.url(it.streamPath) }, audioCache::isFullyCached)
             }
             _state.update { it.copy(cachedTrackIds = ids, cachedCollections = collections.map { item -> item.key }.toSet()) }
+            if (network.isOnline()) prefetchArtwork(tracks.filter { it.key in ids } + snapshot.playlist?.tracks.orEmpty().map { it.asTrack() })
         }
     }
-    fun artworkUrl(path: String?, width: Int): String? = path?.let {
+
+    private var artworkPrefetch: Job? = null
+    private fun prefetchArtwork(tracks: List<Track>) {
+        artworkPrefetch?.cancel()
+        artworkPrefetch = viewModelScope.launch(Dispatchers.IO) {
+            val covers = tracks.filter { it.ready && it.key > 0 }.distinctBy { it.key }
+            val playlistCovers = _state.value.playlists.mapNotNull { playlist ->
+                playlist.coverArtwork ?: playlist.coverTrackId?.let { "/api/artwork/$it" }
+            }
+            (covers.map { it.artworkPath } + playlistCovers).distinct().forEach { path ->
+                listOf(96, 640).forEach { width ->
+                    currentCoroutineContext().ensureActive()
+                    val url = networkArtworkUrl(path, width) ?: return@forEach
+                    runCatching { artworkCache.ensure(api.client, url, path, width) }
+                }
+            }
+        }
+    }
+
+    private fun networkArtworkUrl(path: String?, width: Int): String? = path?.let {
         runCatching { api.url(it) + (if (it.contains('?')) "&" else "?") + "w=$width" }.getOrNull()
+    }
+
+    fun artworkUrl(path: String?, width: Int): String? {
+        if (path.isNullOrBlank()) return null
+        artworkCache.localUrl(path, width, allowFallback = !network.isOnline())?.let { return it }
+        return networkArtworkUrl(path, width)
     }
 
     class Factory(private val app: SirinApp) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            AppViewModel(app.settings, app.api, app.playback, app.libraryStore, app.libraryOutbox, app.networkMonitor, app.audioCache) as T
+            AppViewModel(app.settings, app.api, app.playback, app.libraryStore, app.libraryOutbox, app.networkMonitor, app.audioCache, app.artworkCache) as T
     }
 }

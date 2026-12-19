@@ -34,6 +34,7 @@ internal fun SwipeableArtwork(
     enabled: Boolean,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
+    fallbackUrl: String? = null,
 ) {
     val density = LocalDensity.current
     val widthPx = with(density) { size.toPx() }
@@ -110,7 +111,7 @@ internal fun SwipeableArtwork(
             },
         label = "trackArtwork",
     ) { (_, artwork) ->
-        Artwork(url = artwork, size = size, corner = 20.dp)
+        Artwork(url = artwork, size = size, corner = 20.dp, fallbackUrl = fallbackUrl)
     }
     }
 }

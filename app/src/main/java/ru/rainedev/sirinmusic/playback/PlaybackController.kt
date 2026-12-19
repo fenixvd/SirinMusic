@@ -71,6 +71,7 @@ class PlaybackController(
     val ui: StateFlow<PlayerUi> = _ui.asStateFlow()
 
     private val audioCache = (context.applicationContext as SirinApp).audioCache
+    private val artworkCache = (context.applicationContext as SirinApp).artworkCache
 
     /** Поток идёт через кеш, когда кеширование включено; иначе — напрямую с сервера. */
     @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
@@ -572,11 +573,18 @@ class PlaybackController(
         prefetchJob?.cancel()
         val cache = settings.cache.value
         if (!connectivity.isOnline() || !cache.cacheMusic || !cache.prefetchQueue) return
-        val urls = _ui.value.queue.take(PREFETCH_TRACKS).filter { it.ready && it.key > 0 }
-            .map { api.url(it.streamPath) }
+        val upcoming = _ui.value.queue.take(PREFETCH_TRACKS).filter { it.ready && it.key > 0 }
+        val urls = upcoming.map { api.url(it.streamPath) }
         if (urls.isEmpty()) return
         prefetchJob = scope.launch(Dispatchers.IO) {
             val whole = C.LENGTH_UNSET.toLong()
+            upcoming.forEach { track ->
+                listOf(96, 640).forEach { width ->
+                    val path = track.artworkPath
+                    val art = runCatching { api.url(path) + (if (path.contains('?')) "&" else "?") + "w=$width" }.getOrNull()
+                    if (art != null) runCatching { artworkCache.ensure(api.client, art, path, width) }
+                }
+            }
             for (url in urls) {
                 if (!isActive || audioCache.cache.getCachedBytes(url, 0L, whole) > 0) continue
                 runCatching {
@@ -600,7 +608,9 @@ class PlaybackController(
             .setTitle(track.title.orEmpty())
             .setArtist(track.artist.orEmpty())
             .setAlbumTitle(track.album.orEmpty())
-            .setArtworkUri(android.net.Uri.parse(api.url(track.artworkPath)))
+            .setArtworkUri(android.net.Uri.parse(
+                artworkCache.localUrl(track.artworkPath, 640) ?: api.url(track.artworkPath)
+            ))
             .build()
         return MediaItem.Builder()
             .setUri(api.url(track.streamPath))

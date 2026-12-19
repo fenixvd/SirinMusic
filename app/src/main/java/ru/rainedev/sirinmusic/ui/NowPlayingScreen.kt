@@ -49,6 +49,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +93,8 @@ fun NowPlayingScreen(
             if (interaction is DragInteraction.Cancel) seekPosition = null
         }
     }
+    var titleBlockCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val titleCollapse = remember { mutableFloatStateOf(0f) }
     val information: @Composable () -> Unit = {
         Column(
             Modifier.fillMaxWidth().padding(24.dp),
@@ -102,30 +108,39 @@ fun NowPlayingScreen(
                     enabled = track != null && !ui.busy,
                     onNext = onSkip,
                     onPrevious = onPrevious,
+                    fallbackUrl = artworkUrl(track?.artworkPath, 96),
                 )
             }
 
-            Text(
-                track?.title ?: strings(R.string.lyrics_screen_2),
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 20.dp),
-            )
-            Text(
-                listOfNotNull(track?.artist, track?.album).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = if (titleCollapse.floatValue > 0.001f) 0f else 1f }
+                    .onGloballyPositioned { titleBlockCoords = it },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    track?.title ?: strings(R.string.lyrics_screen_2),
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 20.dp),
+                )
+                Text(
+                    listOfNotNull(track?.artist, track?.album).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             trackWhyLabel(track)?.let { reason ->
                 Text(reason, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 8.dp))
+                    modifier = Modifier.padding(top = 8.dp).graphicsLayer { alpha = if (titleCollapse.floatValue > 0.001f) 0f else 1f })
             }
 
         }
@@ -268,17 +283,34 @@ fun NowPlayingScreen(
         } else {
             val listState = rememberLazyListState()
             val headerCount = 3
-            val pinned = rememberPinnedCurrent(listState, if (currentIndex >= 0) currentIndex + headerCount else -1)
             val scope = rememberCoroutineScope()
+            val density = LocalDensity.current
+            val collapseStartPx = with(density) { 220.dp.toPx() }
+            var hostCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+            val headerVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == 0 }
+            val titleTopPx = hostCoords?.let { host ->
+                titleBlockCoords?.takeIf { it.isAttached }?.let { title ->
+                    host.localPositionOf(title, androidx.compose.ui.geometry.Offset.Zero).y
+                }
+            } ?: Float.NaN
+            val collapse = nowPlayingTitleCollapseProgress(headerVisible, titleTopPx, collapseStartPx)
+            SideEffect { titleCollapse.floatValue = collapse }
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { hostCoords = it }) {
                     LazyColumn(Modifier.fillMaxSize(), state = listState, horizontalAlignment = Alignment.CenterHorizontally) {
                         item { information() }
                         queueItems(headerCount)()
                     }
-                    if (currentTrack != null) PinnedCurrentTrack(pinned && !reorder.dragging, artworkUrl(currentTrack.artworkPath, 96),
-                        currentTrack.title ?: strings(R.string.queue_now_playing), currentTrack.artist,
-                        onClick = { scope.launch { listState.animateScrollToItem((currentIndex + headerCount).coerceAtLeast(0)) } })
+                    if (currentTrack != null && !reorder.dragging) {
+                        MorphingNowPlayingTitle(
+                            progress = collapse,
+                            titleTopPx = titleTopPx,
+                            artworkUrl = artworkUrl(currentTrack.artworkPath, 96),
+                            title = currentTrack.title ?: strings(R.string.queue_now_playing),
+                            subtitle = listOfNotNull(currentTrack.artist, currentTrack.album).joinToString(" · ").ifBlank { currentTrack.artist },
+                            onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                        )
+                    }
                 }
                 controls()
             }

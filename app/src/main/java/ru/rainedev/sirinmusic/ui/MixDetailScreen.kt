@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -23,8 +22,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.rainedev.sirinmusic.AppState
@@ -52,17 +49,11 @@ fun MixDetailScreen(
     val cache = state.playlistCache?.takeIf { it.key == mixCacheKey(detail.kind ?: "") }
     val fullyCached = tracks.isNotEmpty() && tracks.all { it.key in state.cachedTrackIds }
     val currentId = player.current?.key
-    val currentIndex = currentTrackIndex(tracks.map { it.key }, currentId)
-    val listState = rememberLazyListState()
     val reorder = rememberQueueReorderState()
     val shown = reorder.shown(tracks)
     val rowHeight = queueRowHeightPx()
-    val headerCount = 1 + if (detail.loading) 1 else 0
-    val pinned = rememberPinnedCurrent(listState, if (currentIndex >= 0) currentIndex + headerCount else -1)
-    val currentTrack = tracks.getOrNull(currentIndex)
-    val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(state = listState, contentPadding = contentPadding) {
+        LazyColumn(contentPadding = contentPadding) {
             if (detail.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             item {
                 Column(Modifier.padding(16.dp)) {
@@ -115,17 +106,6 @@ fun MixDetailScreen(
                     onDragStart = { reorder.begin(index, tracks.size) },
                     onDrag = { reorder.drag(it, rowHeight) },
                     onDragEnd = { reorder.end()?.let { (from, to) -> onReorder(from, to) } },
-                )
-            }
-        }
-        if (currentTrack != null) {
-            Box(Modifier.padding(top = contentPadding.calculateTopPadding())) {
-                PinnedCurrentTrack(
-                    visible = pinned && !reorder.dragging,
-                    artworkUrl = artworkUrl(currentTrack.artworkPath, 96),
-                    title = currentTrack.title ?: strings(R.string.queue_now_playing),
-                    subtitle = currentTrack.artist,
-                    onClick = { scope.launch { listState.animateScrollToItem(currentIndex + headerCount) } },
                 )
             }
         }

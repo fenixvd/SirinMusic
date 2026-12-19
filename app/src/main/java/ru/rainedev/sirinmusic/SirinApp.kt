@@ -22,6 +22,8 @@ class SirinApp : Application(), SingletonImageLoader.Factory {
 
     val imageCache by lazy { ru.rainedev.sirinmusic.data.ImageCache(this) }
 
+    val artworkCache by lazy { ru.rainedev.sirinmusic.data.ArtworkCache(this) }
+
     val audioCache by lazy { ru.rainedev.sirinmusic.playback.AudioCache(this) }
 
     val libraryStore by lazy { ru.rainedev.sirinmusic.data.LocalLibraryStore(this) }
@@ -30,7 +32,7 @@ class SirinApp : Application(), SingletonImageLoader.Factory {
     val networkMonitor by lazy { ru.rainedev.sirinmusic.data.NetworkMonitor(this) }
 
     val settings: Settings by lazy { Settings(this) }
-    val api: MusikApi by lazy { MusikApi(settings) }
+    val api: MusikApi by lazy { MusikApi(settings, artworkCache) }
     val playback: PlaybackController by lazy {
         PlaybackController(this, api, settings, libraryStore, playbackOutbox, networkMonitor)
     }
@@ -45,7 +47,7 @@ class SirinApp : Application(), SingletonImageLoader.Factory {
                 coil3.memory.MemoryCache.Builder().maxSizeBytes(minOf(24L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 10)).build()
             }
             .diskCache {
-                coil3.disk.DiskCache.Builder().directory(cacheDir.resolve("image_cache").absolutePath.toPath())
+                coil3.disk.DiskCache.Builder().directory(filesDir.resolve("image_cache").absolutePath.toPath())
                     .maxSizeBytes(64L * 1024 * 1024).build()
             }
             .components {

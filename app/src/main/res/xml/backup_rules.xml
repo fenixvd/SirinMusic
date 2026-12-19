@@ -3,4 +3,6 @@
     <exclude domain="sharedpref" path="sirin_secure.xml" />
     <exclude domain="file" path="library/" />
     <exclude domain="file" path="audio_cache/" />
+    <exclude domain="file" path="artwork_cache/" />
+    <exclude domain="file" path="image_cache/" />
 </full-backup-content>

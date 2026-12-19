@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.*
@@ -68,18 +67,12 @@ fun PlaylistDetailScreen(state: AppState, player: PlayerUi, artworkUrl: (String?
     val playable = state.playlist?.tracks.orEmpty().filter { it.trackId > 0 && !it.unresolved }
     val fullyCached = playable.isNotEmpty() && playable.all { it.trackId in state.cachedTrackIds }
     val currentId = player.current?.key
-    val currentIndex = p?.tracks?.indexOfFirst { currentId != null && it.trackId == currentId } ?: -1
-    val listState = rememberLazyListState()
     val reorder = rememberQueueReorderState()
     val shown = p?.tracks?.let { reorder.shown(it) }.orEmpty()
     val rowHeight = queueRowHeightPx()
     val reorderable = p != null && p.type != "smart" && p.tracks.size > 1
-    val headerCount = 1 + if (state.playlistLoading) 1 else 0
-    val pinned = rememberPinnedCurrent(listState, if (currentIndex >= 0) currentIndex + headerCount else -1)
-    val currentItem = p?.tracks?.getOrNull(currentIndex)
-    val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(state = listState, contentPadding = contentPadding) {
+    LazyColumn(contentPadding = contentPadding) {
         if (state.playlistLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (p == null && !state.playlistLoading) item {
             EmptyState(
@@ -156,18 +149,6 @@ fun PlaylistDetailScreen(state: AppState, player: PlayerUi, artworkUrl: (String?
                     onDragEnd = { reorder.end()?.let { (from, to) -> onReorder(p, from, to) } },
                 )
             }
-        }
-    }
-    if (currentItem != null) {
-        val t = currentItem.asTrack()
-        Box(Modifier.padding(top = contentPadding.calculateTopPadding())) {
-            PinnedCurrentTrack(
-                visible = pinned && !reorder.dragging,
-                artworkUrl = if (t.ready) artworkUrl(t.artworkPath, 96) else null,
-                title = t.title ?: strings(R.string.queue_now_playing),
-                subtitle = t.artist,
-                onClick = { scope.launch { listState.animateScrollToItem(currentIndex + headerCount) } },
-            )
         }
     }
     }

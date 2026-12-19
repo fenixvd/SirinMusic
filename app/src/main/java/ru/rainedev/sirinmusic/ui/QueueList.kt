@@ -3,15 +3,21 @@ package ru.rainedev.sirinmusic.ui
 import android.os.SystemClock
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -24,10 +30,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.lerp as lerpText
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
+import androidx.compose.ui.util.lerp as lerpFloat
 import androidx.compose.ui.zIndex
+import kotlin.math.max
+import kotlin.math.roundToInt
 import ru.rainedev.sirinmusic.R
 import ru.rainedev.sirinmusic.strings
 
@@ -142,6 +159,127 @@ fun rememberPinnedCurrent(listState: LazyListState, currentLazyIndex: Int): Bool
     val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == currentLazyIndex }
     val fullyVisible = item != null && item.offset >= 0
     return shouldPinCurrentTrack(currentLazyIndex, listState.firstVisibleItemIndex, fullyVisible)
+}
+
+@Composable
+fun MorphingNowPlayingTitle(
+    progress: Float,
+    titleTopPx: Float,
+    artworkUrl: String?,
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+) {
+    if (progress <= 0.001f) return
+    val stuck = progress >= 0.999f
+    val y = if (stuck || !titleTopPx.isFinite()) 0 else titleTopPx.coerceAtLeast(0f).roundToInt()
+    val slide = smoothstep(progress)
+    val art = smoothstep(morphStage(progress, 0.16f, 1f))
+    val bar = smoothstep(morphStage(progress, 0.28f, 0.94f))
+    val artworkSize = lerpDp(0.dp, 52.dp, art)
+    val horizontal = lerpDp(24.dp, 16.dp, slide)
+    val titlePadTop = lerpDp(20.dp, 0.dp, slide)
+    val titleStyle = lerpText(MaterialTheme.typography.headlineSmall, MaterialTheme.typography.bodyLarge, slide)
+    val subtitleStyle = lerpText(MaterialTheme.typography.bodyMedium, MaterialTheme.typography.bodySmall, slide)
+    val background = MaterialTheme.colorScheme.primaryContainer.copy(alpha = bar)
+    val titleColor = lerpColor(
+        MaterialTheme.colorScheme.onSurface,
+        MaterialTheme.colorScheme.onPrimaryContainer,
+        morphStage(progress, 0.5f, 1f),
+    )
+    val textAlign = if (slide > 0.55f) TextAlign.Start else TextAlign.Center
+    val density = LocalDensity.current
+    val gapPx = with(density) { lerpDp(0.dp, 12.dp, art).roundToPx() }
+    Surface(
+        onClick = onClick,
+        enabled = stuck,
+        color = background,
+        tonalElevation = if (stuck) 3.dp else 0.dp,
+        shadowElevation = if (stuck) 4.dp else 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(0, y) }
+            .zIndex(2f),
+    ) {
+        Layout(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontal, vertical = lerpDp(0.dp, 8.dp, bar)),
+            content = {
+                Box(
+                    Modifier
+                        .width(artworkSize)
+                        .graphicsLayer {
+                            alpha = art
+                            scaleX = lerpFloat(0.72f, 1f, art)
+                            scaleY = lerpFloat(0.72f, 1f, art)
+                        },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (artworkSize > 1.dp) Artwork(artworkUrl, artworkSize)
+                }
+                Column(
+                    Modifier
+                        .wrapContentWidth()
+                        .padding(top = titlePadTop),
+                    horizontalAlignment = if (slide > 0.55f) Alignment.Start else Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        title,
+                        style = titleStyle,
+                        color = titleColor,
+                        textAlign = textAlign,
+                        maxLines = if (stuck) 1 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            subtitle,
+                            style = subtitleStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = textAlign,
+                            maxLines = if (stuck) 1 else 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+        ) { measurables, constraints ->
+            val artPlaceable = measurables[0].measure(
+                Constraints(
+                    minWidth = 0,
+                    maxWidth = constraints.maxWidth,
+                    minHeight = 0,
+                    maxHeight = constraints.maxHeight,
+                ),
+            )
+            val reserved = ((artPlaceable.width + gapPx) * slide).roundToInt()
+            val textMax = (constraints.maxWidth - reserved).coerceAtLeast(0)
+            val wrapWidth = measurables[1]
+                .maxIntrinsicWidth(constraints.maxHeight)
+                .coerceAtMost(textMax)
+                .coerceAtLeast(0)
+            val textPlaceable = measurables[1].measure(
+                Constraints(
+                    minWidth = 0,
+                    maxWidth = wrapWidth,
+                    minHeight = 0,
+                    maxHeight = constraints.maxHeight,
+                ),
+            )
+            val height = max(artPlaceable.height, textPlaceable.height)
+            val centerX = ((constraints.maxWidth - textPlaceable.width) / 2).coerceAtLeast(0)
+            val textX = lerpFloat(centerX.toFloat(), (artPlaceable.width + gapPx).toFloat(), slide)
+                .roundToInt()
+                .coerceIn(0, (constraints.maxWidth - textPlaceable.width).coerceAtLeast(0))
+            val textY = ((height - textPlaceable.height) / 2).coerceAtLeast(0)
+            val artY = ((height - artPlaceable.height) / 2).coerceAtLeast(0)
+            layout(constraints.maxWidth, height) {
+                artPlaceable.placeRelative(0, artY)
+                textPlaceable.placeRelative(textX, textY)
+            }
+        }
+    }
 }
 
 class QueueReorderState {
