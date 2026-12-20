@@ -274,7 +274,7 @@ fun NowPlayingScreen(
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     LazyColumn(Modifier.fillMaxSize(), state = queueState, contentPadding = PaddingValues(vertical = 24.dp), content = queueItems(2))
                     if (currentTrack != null) Box(Modifier.padding(top = 24.dp)) {
-                        PinnedCurrentTrack(pinned && !reorder.dragging, artworkUrl(currentTrack.artworkPath, 96),
+                        PinnedCurrentTrack(ui.fixed && pinned && !reorder.dragging, artworkUrl(currentTrack.artworkPath, 96),
                             currentTrack.title ?: strings(R.string.queue_now_playing), currentTrack.artist,
                             onClick = { scope.launch { queueState.animateScrollToItem((currentIndex + 2).coerceAtLeast(0)) } })
                     }
@@ -293,7 +293,7 @@ fun NowPlayingScreen(
                     host.localPositionOf(title, androidx.compose.ui.geometry.Offset.Zero).y
                 }
             } ?: Float.NaN
-            val collapse = nowPlayingTitleCollapseProgress(headerVisible, titleTopPx, collapseStartPx)
+            val collapse = if (ui.fixed) nowPlayingTitleCollapseProgress(headerVisible, titleTopPx, collapseStartPx) else 0f
             SideEffect { titleCollapse.floatValue = collapse }
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { hostCoords = it }) {
@@ -301,7 +301,7 @@ fun NowPlayingScreen(
                         item { information() }
                         queueItems(headerCount)()
                     }
-                    if (currentTrack != null && !reorder.dragging) {
+                    if (ui.fixed && currentTrack != null && !reorder.dragging) {
                         MorphingNowPlayingTitle(
                             progress = collapse,
                             titleTopPx = titleTopPx,
