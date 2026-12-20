@@ -15,9 +15,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.rainedev.sirinmusic.AppState
+import ru.rainedev.sirinmusic.data.albumsOnDevice
+import ru.rainedev.sirinmusic.data.artistsOnDevice
 import ru.rainedev.sirinmusic.data.artistPhotoKey
 import ru.rainedev.sirinmusic.data.filterLibrary
 import ru.rainedev.sirinmusic.data.trackMatches
+import ru.rainedev.sirinmusic.data.tracksOnDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -33,9 +36,10 @@ fun LibraryScreen(state: AppState, ratings: Map<Long, String>, ratingPending: Se
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     var favoritesFilter by rememberSaveable { mutableStateOf(favoritesOnly) }
-    val tracks = if (favoritesFilter) state.favorites else state.tracks
-    val artists = if (favoritesFilter) state.favoriteArtistRows else state.artists
-    val albums = if (favoritesFilter) state.favoriteAlbumRows else state.albums
+    val sourceTracks = tracksOnDevice(if (favoritesFilter) state.favorites else state.tracks, state.cachedTrackIds, state.offline)
+    val tracks = sourceTracks
+    val artists = if (state.offline) artistsOnDevice(sourceTracks) else if (favoritesFilter) state.favoriteArtistRows else state.artists
+    val albums = if (state.offline) albumsOnDevice(sourceTracks) else if (favoritesFilter) state.favoriteAlbumRows else state.albums
     val favoriteIds = remember(state.favorites) { state.favorites.map { it.key }.toSet() }
     val needle = query.trim()
     // Только открытая вкладка; быстрый ввод отменяет предыдущий поиск.
@@ -74,7 +78,16 @@ fun LibraryScreen(state: AppState, ratings: Map<Long, String>, ratingPending: Se
         if (state.libraryLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyVerticalGrid(columns = GridCells.Adaptive(360.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding())) {
             val empty = when(tab) { 0 -> shownTracks.isEmpty(); 1 -> shownArtists.isEmpty(); else -> shownAlbums.isEmpty() }
-            if (empty && !state.libraryLoading) item(span = { GridItemSpan(maxLineSpan) }) { EmptyState(if (favoritesFilter) strings(R.string.library_screen_6) else strings(R.string.library_screen_7), strings(R.string.library_screen_8)) }
+            if (empty && !state.libraryLoading) item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyState(
+                    when {
+                        state.offline -> strings(R.string.offline_library_empty)
+                        favoritesFilter -> strings(R.string.library_screen_6)
+                        else -> strings(R.string.library_screen_7)
+                    },
+                    if (state.offline) strings(R.string.offline_library_empty_hint) else strings(R.string.library_screen_8),
+                )
+            }
             when (tab) {
                 0 -> items(shownTracks, key = { it.key }, span = { GridItemSpan(maxLineSpan) }) { t ->
                     TrackRow(t, artworkUrl, t.key in favoriteIds, ratings[t.key], "favorite:${t.key}" in state.busy,

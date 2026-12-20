@@ -70,7 +70,7 @@ private fun ServerSettingsScreen(app: SirinApp, onBack: () -> Unit) {
         onError = { e -> error = when ((e as? ApiException)?.code) {
             403 -> strings(R.string.server_settings_activity_1)
             404 -> strings(R.string.server_settings_activity_2)
-            else -> e.message ?: strings(R.string.server_settings_activity_3)
+            else -> e.userMessage(R.string.server_settings_activity_3)
         } },
         onFinish = { busy = false },
     )

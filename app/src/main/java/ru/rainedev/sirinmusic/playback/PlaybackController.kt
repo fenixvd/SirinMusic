@@ -1,7 +1,9 @@
 package ru.rainedev.sirinmusic.playback
 
 import ru.rainedev.sirinmusic.R
+import ru.rainedev.sirinmusic.isConnectionFailure
 import ru.rainedev.sirinmusic.strings
+import ru.rainedev.sirinmusic.userMessage
 import android.content.Context
 import android.content.Intent
 import android.content.BroadcastReceiver
@@ -36,11 +38,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ru.rainedev.sirinmusic.SirinApp
 import ru.rainedev.sirinmusic.data.ApiException
+import ru.rainedev.sirinmusic.data.Connectivity
+import ru.rainedev.sirinmusic.data.LastPlaybackRecord
+import ru.rainedev.sirinmusic.data.LocalLibraryStore
 import ru.rainedev.sirinmusic.data.PlaybackState
 import ru.rainedev.sirinmusic.data.MusikApi
+import ru.rainedev.sirinmusic.data.RadioStart
 import ru.rainedev.sirinmusic.data.ServerConnection
 import ru.rainedev.sirinmusic.data.Settings
 import ru.rainedev.sirinmusic.data.Track
+import java.io.IOException
+import java.util.UUID
 
 
 /**
@@ -53,6 +61,9 @@ class PlaybackController(
     private val context: Context,
     private val api: MusikApi,
     private val settings: Settings,
+    private val library: LocalLibraryStore,
+    private val outbox: PlaybackOutbox,
+    private val connectivity: Connectivity,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -60,13 +71,14 @@ class PlaybackController(
     val ui: StateFlow<PlayerUi> = _ui.asStateFlow()
 
     private val audioCache = (context.applicationContext as SirinApp).audioCache
+    private val artworkCache = (context.applicationContext as SirinApp).artworkCache
 
     /** Поток идёт через кеш, когда кеширование включено; иначе — напрямую с сервера. */
     @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
     private val streamFactory = DataSource.Factory {
         val upstream = AuthenticatedDataSourceFactory(api).createDataSource()
-        if (settings.cache.value.cacheMusic) {
-            CacheDataSource(audioCache.cache, upstream, CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        if (settings.cache.value.cacheMusic || !connectivity.isOnline()) {
+            CacheDataSource(audioCache.cache, upstream)
         } else upstream
     }
 
@@ -78,7 +90,7 @@ class PlaybackController(
     /** Отдельный источник только для префетча: CacheWriter требует конкретный CacheDataSource. */
     @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
     private val prefetchSource = CacheDataSource(
-        audioCache.cache, AuthenticatedDataSourceFactory(api).createDataSource(), CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        audioCache.cache, AuthenticatedDataSourceFactory(api).createDataSource())
     private val startGate = PlaybackStartGate()
     private var ticker: Job? = null
     private var listenedSec = 0.0
@@ -86,15 +98,24 @@ class PlaybackController(
     private var ownsPlayback = false
     private var sessionConnection = settings.snapshot()
     private var syncUnavailable = false
+    private var queueOwnedLocally = false
     private var syncTicker: Job? = null
     private val syncMutex = Mutex()
     private val pendingClose = PendingPlaybackClose()
     private val failures = PlaybackFailures()
 
     private val restorer = PlaybackRestorer(scope,
-        readState = { api.playbackState().state },
-        readSession = api::now,
-        canRestore = { !player.playWhenReady && !_ui.value.busy && !syncUnavailable },
+        readState = {
+            if (!connectivity.isOnline()) library.lastPlayback()?.let {
+                PlaybackState(it.sessionId.orEmpty(), it.current?.key ?: 0, it.positionSec, it.listenedSec, false, settings.clientId)
+            } else api.playbackState().state
+        },
+        readSession = { sessionId ->
+            if (!connectivity.isOnline()) library.lastPlayback()?.toRadioStart()
+                ?: error(strings(R.string.offline_need_server))
+            else api.now(sessionId)
+        },
+        canRestore = { !queueOwnedLocally && !player.playWhenReady && !_ui.value.busy && !syncUnavailable },
         onRestore = { restored ->
             val (saved, now, track) = restored
             val item = mediaItem(track)
@@ -193,7 +214,10 @@ class PlaybackController(
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_ENDED) {
                 val expected = generation
-                scope.launch { if (generation == expected) reportAndAdvance("track_end") }
+                scope.launch {
+                    if (generation != expected) return@launch
+                    if (useLocalQueue()) advanceLocal("track_end") else reportAndAdvance("track_end")
+                }
             }
         }
     }
@@ -221,39 +245,73 @@ class PlaybackController(
 
     // ---- запуск источников ----
 
-    fun startRadio(seed: Long? = null) = load { api.startRadio(seed) }
+    fun startRadio(seed: Long? = null) {
+        load { api.startRadio(seed) }
+    }
 
-    fun playMix(kind: String) = load { api.playMix(kind) }
+    fun playMix(kind: String, index: Int = 0) {
+        load(offline = { localMixSession(kind, index) }) { api.playMix(kind, index) }
+    }
+
+    fun playTracks(tracks: List<Track>, index: Int, name: String) {
+        val ids = tracks.map { it.key }.filter { it > 0 }
+        load(offline = { localFixedSession(tracks, index, "listen") }) { api.playTracks(ids, index, name) }
+    }
+
+    fun reorderQueue(from: Int, to: Int) {
+        val snapshot = _ui.value
+        if (!snapshot.fixed) return
+        replaceQueue(ru.rainedev.sirinmusic.ui.moveItem(snapshot.queue, from, to))
+    }
+
+    fun replaceQueue(tracks: List<Track>) {
+        val snapshot = _ui.value
+        if (!snapshot.fixed || tracks == snapshot.queue) return
+        queueOwnedLocally = true
+        _ui.update { it.copy(queue = tracks) }
+        scope.launch { persistPlayback() }
+    }
 
     fun playTrack(trackId: Long) {
         val resumeIndex = fixedResumeIndex(_ui.value, trackId)
         if (resumeIndex != null) jumpToIndex(resumeIndex)
-        else load { api.playTrack(trackId) }
+        else load(offline = { localTrackSession(trackId) }) { api.playTrack(trackId) }
     }
-    fun playFavorite(trackId: Long) = load { api.playFavorite(trackId) }
+    fun playFavorite(trackId: Long) = load(offline = { localFavoritesSession(trackId) }) { api.playFavorite(trackId) }
 
-    fun playArtist(artist: String) = load { api.playArtist(artist) }
+    fun playArtist(artist: String) = load(offline = { localArtistSession(artist) }) { api.playArtist(artist) }
 
-    fun playAlbum(artist: String, album: String) = load { api.playAlbum(artist, album) }
-    fun playPlaylist(id: Long, index: Int = 0) = load { api.playPlaylist(id, index) }
+    fun playAlbum(artist: String, album: String) = load(offline = { localAlbumSession(artist, album) }) { api.playAlbum(artist, album) }
+    fun playPlaylist(id: Long, index: Int = 0) = load(offline = { localPlaylistSession(id, index) }) { api.playPlaylist(id, index) }
     fun setContexts(session: String, ids: List<String>) { _ui.update { if (it.sessionId == session) it.copy(contextIds = ids) else it } }
     fun setFavorites(ids: Set<Long>) { _ui.update { it.copy(favorites = ids) } }
 
 
-    private fun load(block: suspend () -> ru.rainedev.sirinmusic.data.RadioStart) {
+    private fun load(offline: (suspend () -> RadioStart)? = null, block: suspend () -> RadioStart) {
         restorer.cancel()
         loadJob?.cancel()
+        queueOwnedLocally = false
         generation++
         val requestGeneration = generation
         val startTicket = startGate.requestPlay()
         loadJob = scope.launch {
             _ui.update { it.copy(busy = true, error = null) }
             try {
-                val reply = block()
+                val reply = if (!connectivity.isOnline() && offline != null) offline() else try {
+                    block()
+                } catch (e: Exception) {
+                    if (offline != null && e is IOException) offline() else throw e
+                }
                 if (generation != requestGeneration) return@launch
                 val current = reply.current?.takeIf { it.key > 0 && it.ready }
+                    ?: reply.tracks.firstOrNull { it.key > 0 && it.ready }
+                    ?: reply.queue.firstOrNull { it.key > 0 && it.ready }
                 if (current == null) {
                     _ui.update { it.copy(busy = false, error = strings(R.string.playback_controller_3)) }
+                    return@launch
+                }
+                if (!ensurePlayable(current)) {
+                    _ui.update { it.copy(busy = false, error = strings(R.string.offline_track_unavailable)) }
                     return@launch
                 }
                 val item = mediaItem(current)
@@ -273,7 +331,7 @@ class PlaybackController(
                 prefetchQueue()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (generation == requestGeneration) _ui.update { it.copy(busy = false, error = e.message) }
+                if (generation == requestGeneration) _ui.update { it.copy(busy = false, error = e.userMessage()) }
             }
         }
     }
@@ -304,7 +362,11 @@ class PlaybackController(
             else snapshot.current?.let { playTrack(it.key) }
             return
         }
-        if (_ui.value.current == null) return
+        val current = _ui.value.current ?: return
+        if (!ensurePlayable(current)) {
+            _ui.update { it.copy(error = strings(R.string.offline_track_unavailable)) }
+            return
+        }
         beginPlayback(generation, startGate.requestPlay())
     }
 
@@ -316,9 +378,15 @@ class PlaybackController(
         if (ownsPlayback) syncOnce()
     }
 
-    fun skip() = scope.launch { reportAndAdvance("skip") }
+    fun skip() = scope.launch {
+        if (useLocalQueue()) advanceLocal("skip") else reportAndAdvance("skip")
+    }
 
     fun previous() = scope.launch {
+        if (useLocalQueue()) {
+            previousLocal()
+            return@launch
+        }
         val snapshot = _ui.value
         val session = snapshot.sessionId ?: return@launch
         if (snapshot.busy) return@launch
@@ -337,7 +405,12 @@ class PlaybackController(
                 reply.current?.let { play(it, startTicket, requireNotNull(item)) }
             }
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (requestGeneration == generation) _ui.update { it.copy(error = e.message) } }
+        catch (e: Exception) {
+            if (requestGeneration == generation) {
+                if (e is IOException || !connectivity.isOnline()) previousLocal()
+                else _ui.update { it.copy(error = e.userMessage()) }
+            }
+        }
         finally { if (requestGeneration == generation) _ui.update { it.copy(busy = false) } }
     }
 
@@ -373,7 +446,7 @@ class PlaybackController(
                     _ui.update { it.copy(ratings = it.ratings + (id to (reply.rating ?: type))) }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (generation == requestGeneration) _ui.update { it.copy(error = e.message) } }
+            catch (e: Exception) { if (generation == requestGeneration) _ui.update { it.copy(error = e.userMessage()) } }
             finally { if (generation == requestGeneration) _ui.update { it.copy(ratingPending = it.ratingPending - id) } }
         }
     }
@@ -381,6 +454,10 @@ class PlaybackController(
     fun jumpTo(trackId: Long) = jump(trackId = trackId)
     fun jumpToIndex(index: Int) = jump(index = index)
     private fun jump(trackId: Long? = null, index: Int? = null) {
+        if (useLocalQueue()) {
+            jumpLocal(trackId, index)
+            return
+        }
         val session = _ui.value.sessionId ?: return
         if (_ui.value.busy) return
         restorer.cancel()
@@ -396,7 +473,12 @@ class PlaybackController(
                     reply.current?.let { play(it, startTicket, requireNotNull(item)) }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (requestGeneration == generation) _ui.update { it.copy(error = e.message) } }
+            catch (e: Exception) {
+                if (requestGeneration == generation) {
+                    if (e is IOException || !connectivity.isOnline()) jumpLocal(trackId, index)
+                    else _ui.update { it.copy(error = e.userMessage()) }
+                }
+            }
             finally { if (requestGeneration == generation) _ui.update { it.copy(busy = false) } }
         }
     }
@@ -417,7 +499,11 @@ class PlaybackController(
                     listenedSec = listenedSec,
                 )
             }.onSuccess { if (generation == requestGeneration) applyQueue(it) }
-                .onFailure { e -> if (e is CancellationException) throw e else if (generation == requestGeneration) _ui.update { it.copy(error = e.message) } }
+                .onFailure { e ->
+                    if (e is CancellationException) throw e
+                    if (e is IOException || !connectivity.isOnline()) enqueueEvent(type, snapshot, cur)
+                    else if (generation == requestGeneration) _ui.update { it.copy(error = e.userMessage()) }
+                }
         }
     }
 
@@ -461,7 +547,12 @@ class PlaybackController(
                 AdvanceAction.KEEP_CURRENT -> Unit // Duplicate close: never seek/restart the same impression.
             }
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (requestGeneration == generation) _ui.update { it.copy(error = e.message) } }
+        catch (e: Exception) {
+            if (requestGeneration == generation) {
+                if (e is IOException || !connectivity.isOnline()) advanceLocal(type, reason)
+                else _ui.update { it.copy(error = e.userMessage()) }
+            }
+        }
         finally { if (requestGeneration == generation) _ui.update { it.copy(busy = false) } }
     }
 
@@ -469,7 +560,8 @@ class PlaybackController(
         _ui.update {
             it.copy(
                 sessionId = reply.sessionId ?: it.sessionId,
-                queue = if (reply.fixed || it.fixed) reply.tracks ?: it.queue else reply.queue,
+                queue = if (queueOwnedLocally) it.queue
+                    else if (reply.fixed || it.fixed) reply.tracks ?: it.queue else reply.queue,
                 maturity = reply.maturity ?: it.maturity,
             )
         }
@@ -480,12 +572,19 @@ class PlaybackController(
     private fun prefetchQueue() {
         prefetchJob?.cancel()
         val cache = settings.cache.value
-        if (!cache.cacheMusic || !cache.prefetchQueue) return
-        val urls = _ui.value.queue.take(PREFETCH_TRACKS).filter { it.ready && it.key > 0 }
-            .map { api.url(it.streamPath) }
+        if (!connectivity.isOnline() || !cache.cacheMusic || !cache.prefetchQueue) return
+        val upcoming = _ui.value.queue.take(PREFETCH_TRACKS).filter { it.ready && it.key > 0 }
+        val urls = upcoming.map { api.url(it.streamPath) }
         if (urls.isEmpty()) return
         prefetchJob = scope.launch(Dispatchers.IO) {
             val whole = C.LENGTH_UNSET.toLong()
+            upcoming.forEach { track ->
+                listOf(96, 640).forEach { width ->
+                    val path = track.artworkPath
+                    val art = runCatching { api.url(path) + (if (path.contains('?')) "&" else "?") + "w=$width" }.getOrNull()
+                    if (art != null) runCatching { artworkCache.ensure(api.client, art, path, width) }
+                }
+            }
             for (url in urls) {
                 if (!isActive || audioCache.cache.getCachedBytes(url, 0L, whole) > 0) continue
                 runCatching {
@@ -509,7 +608,9 @@ class PlaybackController(
             .setTitle(track.title.orEmpty())
             .setArtist(track.artist.orEmpty())
             .setAlbumTitle(track.album.orEmpty())
-            .setArtworkUri(android.net.Uri.parse(api.url(track.artworkPath)))
+            .setArtworkUri(android.net.Uri.parse(
+                artworkCache.localUrl(track.artworkPath, 640) ?: api.url(track.artworkPath)
+            ))
             .build()
         return MediaItem.Builder()
             .setUri(api.url(track.streamPath))
@@ -532,6 +633,7 @@ class PlaybackController(
         player.playWhenReady = false
         player.setMediaItem(item, (position * 1000).toLong())
         player.prepare()
+        scope.launch { persistPlayback() }
     }
 
     private fun beginPlayback(expectedGeneration: Int, startTicket: Long) {
@@ -596,9 +698,15 @@ class PlaybackController(
                 if (generation != expected) false
                 else if (e.code == 404) { syncUnavailable = true; true }
                 else { if (generation == expected) _ui.update { it.copy(error = strings(R.string.playback_controller_5, e.message)) }; false }
-            } catch (_: Exception) {
-                if (generation == expected) _ui.update { it.copy(error = strings(R.string.playback_controller_6)) }
-                false
+            } catch (e: Exception) {
+                if (e is IOException || e.isConnectionFailure() || !connectivity.isOnline()) {
+                    outbox.saveState(state)
+                    persistPlayback()
+                    true
+                } else {
+                    if (generation == expected) _ui.update { it.copy(error = strings(R.string.playback_controller_6)) }
+                    false
+                }
             }
         }
 
@@ -606,7 +714,15 @@ class PlaybackController(
     fun restoreIfIdle(refreshPaused: Boolean = false) {
         if (_ui.value.current != null && !refreshPaused) return
         val expected = generation
-        restorer.request { generation == expected }
+        scope.launch {
+            restoreLocalIfIdle()
+            if (generation == expected && connectivity.isOnline()) restorer.request { generation == expected }
+        }
+    }
+
+    fun flushOutbox() {
+        if (!connectivity.isOnline()) return
+        scope.launch { flushPlaybackOutbox() }
     }
 
     fun stop(connection: ServerConnection = sessionConnection) {
@@ -641,10 +757,166 @@ class PlaybackController(
         player.repeatMode = Player.REPEAT_MODE_OFF
         player.clearMediaItems()
         ticker?.cancel()
+        queueOwnedLocally = false
         _ui.value = PlayerUi()
+        scope.launch { library.clearLastPlayback() }
     }
 
     private fun startPlaybackService() {
         ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java))
     }
+
+    private fun useLocalQueue() = queueOwnedLocally || !connectivity.isOnline() || _ui.value.sessionId?.startsWith(LOCAL_SESSION_PREFIX) == true
+
+    private fun streamUrl(track: Track) = api.url(track.streamPath)
+
+    private fun fullyCached(track: Track) = runCatching { audioCache.isFullyCached(streamUrl(track)) }.getOrDefault(false)
+
+    private fun ensurePlayable(track: Track) = canStartTrack(connectivity.isOnline(), fullyCached(track), settings.cache.value.cacheMusic)
+
+    private suspend fun persistPlayback() {
+        val snapshot = _ui.value
+        val current = snapshot.current ?: return
+        library.saveLastPlayback(LastPlaybackRecord(
+            sessionId = snapshot.sessionId,
+            current = current,
+            queue = snapshot.queue,
+            fixed = snapshot.fixed,
+            mode = snapshot.mode,
+            positionSec = snapshot.positionSec,
+            listenedSec = listenedSec,
+            ended = snapshot.ended,
+            repeatOne = snapshot.repeatOne,
+            repeatAll = snapshot.repeatAll,
+        ))
+    }
+
+    private suspend fun restoreLocalIfIdle() {
+        if (_ui.value.current != null) return
+        val saved = library.lastPlayback() ?: return
+        val track = saved.current?.takeIf { it.key > 0 && it.ready } ?: return
+        val item = mediaItem(track)
+        _ui.update { it.copy(sessionId = saved.sessionId, queue = saved.queue, fixed = saved.fixed,
+            mode = saved.mode, ended = saved.ended, repeatOne = saved.repeatOne, repeatAll = saved.repeatAll) }
+        player.repeatMode = if (saved.repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        installTrack(track, safePlaybackPosition(saved.positionSec, track.duration ?: 0.0), saved.listenedSec, resumed = true, item = item)
+    }
+
+    private suspend fun localMixSession(kind: String, index: Int = 0): RadioStart {
+        val collection = library.collection(mixCacheKey(kind)) ?: error(strings(R.string.offline_need_server))
+        val tracks = collection.tracks.filter { it.ready && it.key > 0 && fullyCached(it) }
+        return localFixedSession(tracks, index, kind)
+    }
+
+    private suspend fun localPlaylistSession(id: Long, index: Int): RadioStart {
+        val playlist = library.playlist(id) ?: error(strings(R.string.offline_need_server))
+        val tracks = playlist.tracks.map { it.asTrack() }.filter { it.ready && it.key > 0 && fullyCached(it) }
+        return localFixedSession(tracks, index, "playlist")
+    }
+
+    private suspend fun localFavoritesSession(trackId: Long): RadioStart {
+        val tracks = library.favorites()?.tracks?.map { it.asTrack() }?.filter { it.ready && it.key > 0 && fullyCached(it) }.orEmpty()
+        val index = tracks.indexOfFirst { it.key == trackId }.coerceAtLeast(0)
+        return localFixedSession(tracks, index, "favorites")
+    }
+
+    private suspend fun localArtistSession(artist: String): RadioStart {
+        val tracks = library.catalog()?.tracks.orEmpty().filter { it.ready && it.artist == artist && fullyCached(it) }
+        return localFixedSession(tracks, 0, "artist")
+    }
+
+    private suspend fun localAlbumSession(artist: String, album: String): RadioStart {
+        val tracks = library.catalog()?.tracks.orEmpty().filter { it.ready && it.artist == artist && it.album == album && fullyCached(it) }
+        return localFixedSession(tracks, 0, "album")
+    }
+
+    private suspend fun localTrackSession(trackId: Long): RadioStart {
+        val track = library.catalog()?.tracks?.firstOrNull { it.key == trackId }
+            ?: library.favorites()?.tracks?.map { it.asTrack() }?.firstOrNull { it.key == trackId }
+            ?: error(strings(R.string.offline_track_unavailable))
+        return localFixedSession(listOf(track), 0, "track")
+    }
+
+    private fun localFixedSession(tracks: List<Track>, index: Int, mode: String): RadioStart {
+        val playable = tracks.filter { it.ready && it.key > 0 }
+        val start = playable.getOrNull(index.coerceIn(0, (playable.size - 1).coerceAtLeast(0)))
+            ?: error(strings(R.string.playback_controller_3))
+        val current = OfflineQueueEngine.nextPlayable(playable, playable.indexOf(start).coerceAtLeast(0), ::ensurePlayable, wrap = false)
+            ?: error(strings(R.string.offline_track_unavailable))
+        return RadioStart(sessionId = LOCAL_SESSION_PREFIX + UUID.randomUUID(), current = current, tracks = playable,
+            queue = playable, fixed = true, mode = mode)
+    }
+
+    private suspend fun advanceLocal(type: String, reason: String = if (type == "skip") "skipped" else "completed") {
+        val snapshot = _ui.value
+        val current = snapshot.current ?: return
+        enqueueEvent(type, snapshot, current, reason)
+        val nextIndex = OfflineQueueEngine.nextIndex(snapshot.queue, current, snapshot.repeatAll)
+        val next = nextIndex?.let { OfflineQueueEngine.nextPlayable(snapshot.queue, it, ::ensurePlayable, snapshot.repeatAll) }
+        if (next == null) {
+            player.pause()
+            _ui.update { it.copy(ended = true, busy = false) }
+            persistPlayback()
+            return
+        }
+        play(next, startGate.ticket)
+        prefetchQueue()
+    }
+
+    private suspend fun previousLocal() {
+        val snapshot = _ui.value
+        val index = OfflineQueueEngine.previousIndex(snapshot.queue, snapshot.current, snapshot.repeatAll) ?: return
+        val track = snapshot.queue.getOrNull(index) ?: return
+        if (!ensurePlayable(track)) {
+            _ui.update { it.copy(error = strings(R.string.offline_track_unavailable)) }
+            return
+        }
+        play(track, startGate.requestPlay())
+    }
+
+    private fun jumpLocal(trackId: Long?, index: Int?) {
+        val snapshot = _ui.value
+        val targetIndex = index ?: snapshot.queue.indexOfFirst { it.key == trackId }
+        val track = snapshot.queue.getOrNull(targetIndex) ?: return
+        if (!ensurePlayable(track)) {
+            _ui.update { it.copy(error = strings(R.string.offline_track_unavailable)) }
+            return
+        }
+        play(track, startGate.requestPlay())
+    }
+
+    private suspend fun enqueueEvent(type: String, snapshot: PlayerUi, track: Track, reason: String? = null) {
+        if (snapshot.sessionId?.startsWith(LOCAL_SESSION_PREFIX) == true) return
+        outbox.enqueue(PlaybackEventRecord(type, track.key, snapshot.sessionId, track.impressionId,
+            snapshot.positionSec, snapshot.durationSec, listenedSec, UUID.randomUUID().toString(), reason))
+    }
+
+    private suspend fun flushPlaybackOutbox() {
+        val pending = outbox.snapshot()
+        val remaining = mutableListOf<PlaybackEventRecord>()
+        for (event in pending.events) {
+            try {
+                api.event(event.type, event.trackId, event.sessionId, event.impressionId,
+                    event.positionSec, event.durationSec, event.listenedSec, event.eventId, event.reason)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { remaining += event }
+        }
+        pending.playback?.let { state ->
+            runCatching { api.savePlaybackState(state, false) }
+        }
+        outbox.replace(pending.copy(events = remaining, playback = if (remaining.isEmpty()) null else pending.playback))
+    }
+
+    private companion object {
+        const val LOCAL_SESSION_PREFIX = "local:"
+    }
 }
+
+private fun LastPlaybackRecord.toRadioStart() = RadioStart(
+    sessionId = sessionId,
+    current = current,
+    queue = queue,
+    tracks = queue,
+    fixed = fixed,
+    mode = mode,
+)

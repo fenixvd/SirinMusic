@@ -24,7 +24,10 @@ import java.util.concurrent.TimeUnit
  * kotlinx.serialization. Токен подставляется интерсептором — он нужен не только
  * для JSON, но и для /api/stream и /api/artwork, иначе те отвечают 401.
  */
-class MusikApi(private val settings: ConnectionSettings) {
+class MusikApi(
+    private val settings: ConnectionSettings,
+    private val artworkCache: ArtworkCache? = null,
+) {
 
     private val json = apiJson
 
@@ -48,6 +51,7 @@ class MusikApi(private val settings: ConnectionSettings) {
             if (sameServer && response.code == 401) {
                 if (isCurrentConnection(connection)) _unauthorized.tryEmit(connection)
             }
+            if (sameServer && response.isSuccessful) storeArtwork(authorized, response)
             response
         })
         .build()
@@ -151,7 +155,13 @@ class MusikApi(private val settings: ConnectionSettings) {
     fun compatibleStreamUrl(track: Track): String = url(track.streamPath).toHttpUrlOrNull()!!
         .newBuilder().setQueryParameter("q", "mp3").build().toString()
 
-    suspend fun playMix(kind: String): RadioStart = post("/api/mixes/$kind/play")
+    suspend fun playMix(kind: String, index: Int = 0): RadioStart =
+        post("/api/mixes/$kind/play", """{"start_index":$index}""")
+
+    suspend fun playTracks(ids: List<Long>, index: Int, name: String): RadioStart =
+        post("/api/play", """{"track_ids":[${ids.joinToString(",")}],"start_index":$index,"name":${quote(name)}}""")
+
+    suspend fun later(): LaterReply = get("/api/later")
 
     suspend fun playTrack(trackId: Long): RadioStart = post("/api/play", """{"track_id":$trackId}""")
 
@@ -293,6 +303,15 @@ class MusikApi(private val settings: ConnectionSettings) {
             append("}")
         }
         return post("/api/events", body)
+    }
+
+    private fun storeArtwork(request: Request, response: okhttp3.Response) {
+        val cache = artworkCache ?: return
+        val path = request.url.encodedPath
+        if (!isCachedArtworkPath(path)) return
+        val width = request.url.queryParameter("w")?.toIntOrNull() ?: 640
+        val bytes = runCatching { response.peekBody(4L * 1024 * 1024).bytes() }.getOrNull() ?: return
+        cache.store(path, width, bytes)
     }
 
     private fun fmt(v: Double): String = if (v.isFinite()) "%.3f".format(java.util.Locale.US, v) else "0"

@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
-    <cloud-backup><exclude domain="sharedpref" path="sirin_secure.xml" /></cloud-backup>
-    <device-transfer><exclude domain="sharedpref" path="sirin_secure.xml" /></device-transfer>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="sirin_secure.xml" />
+        <exclude domain="file" path="library/" />
+        <exclude domain="file" path="audio_cache/" />
+        <exclude domain="file" path="artwork_cache/" />
+        <exclude domain="file" path="image_cache/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="sirin_secure.xml" />
+        <exclude domain="file" path="library/" />
+        <exclude domain="file" path="audio_cache/" />
+        <exclude domain="file" path="artwork_cache/" />
+        <exclude domain="file" path="image_cache/" />
+    </device-transfer>
 </data-extraction-rules>

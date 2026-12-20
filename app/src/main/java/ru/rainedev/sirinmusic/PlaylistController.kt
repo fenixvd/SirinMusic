@@ -9,13 +9,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.jsonObject
+import java.io.IOException
+import ru.rainedev.sirinmusic.data.LibraryMutation
+import ru.rainedev.sirinmusic.data.LibraryOutbox
+import ru.rainedev.sirinmusic.data.LocalLibraryStore
 import ru.rainedev.sirinmusic.data.Playlist
+import ru.rainedev.sirinmusic.data.PlaylistItem
 import ru.rainedev.sirinmusic.data.PlaylistRepository
 
 /** Owns playlist operations and drafts; server writes complete independently of follow-up reads. */
 internal class PlaylistController(
     scope: CoroutineScope,
     private val repository: PlaylistRepository,
+    private val store: LocalLibraryStore? = null,
+    private val outbox: LibraryOutbox? = null,
+    private val online: () -> Boolean = { true },
     private val onMessage: (String) -> Unit,
 ) {
     private val jobs = TaskJobs(scope)
@@ -25,7 +33,7 @@ internal class PlaylistController(
     private val revisions = mutableMapOf<Long, Long>()
 
     private suspend fun current(key: String): Boolean = jobs.isCurrent(key, currentCoroutineContext()[Job])
-    private fun message(e: Exception) = e.message ?: strings(R.string.account_activity_2)
+    private fun message(e: Exception) = e.userMessage()
 
     fun load(): Job = jobs.launch("list") {
         val revision = listRevision
@@ -33,9 +41,17 @@ internal class PlaylistController(
         try {
             val playlists = repository.list()
             currentCoroutineContext().ensureActive()
-            if (current("list") && revision == listRevision) _state.update { it.copy(playlists = playlists) }
+            store?.savePlaylists(playlists)
+            if (current("list") && revision == listRevision) {
+                _state.update { it.copy(playlists = playlists) }
+                if (online()) prefetchDetails(playlists)
+            }
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (current("list")) onMessage(message(e)) }
+        catch (e: Exception) {
+            val cached = store?.playlists()
+            if (cached != null && current("list") && revision == listRevision) _state.update { it.copy(playlists = cached) }
+            else if (current("list")) onMessage(message(e))
+        }
         finally { if (current("list")) _state.update { it.copy(loading = false) } }
     }
 
@@ -43,14 +59,24 @@ internal class PlaylistController(
         _state.update { it.copy(selectedId = id, playlist = if (clear) null else it.playlist, detailLoading = true) }
         return jobs.launch("detail") {
             val revision = revisions[id]
+            store?.playlist(id)?.let { cached ->
+                if (current("detail") && _state.value.selectedId == id) {
+                    _state.update { it.copy(playlist = cached, detailLoading = online()) }
+                }
+            }
             try {
                 val playlist = repository.get(id)
                 currentCoroutineContext().ensureActive()
+                store?.savePlaylist(playlist)
                 if (current("detail") && _state.value.selectedId == id && revisions[id] == revision) {
                     _state.update { it.copy(playlist = playlist) }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (current("detail")) onMessage(message(e)) }
+            catch (e: Exception) {
+                val cached = store?.playlist(id)
+                if (cached != null && current("detail") && _state.value.selectedId == id) _state.update { it.copy(playlist = cached) }
+                else if (current("detail") && _state.value.playlist == null) onMessage(message(e))
+            }
             finally { if (current("detail")) _state.update { it.copy(detailLoading = false) } }
         }
     }
@@ -112,15 +138,17 @@ internal class PlaylistController(
     }
 
     fun delete(id: Long): Job? = mutate {
-        repository.delete(id)
+        writeOrQueue(LibraryMutation("playlist_delete", playlistId = id)) { repository.delete(id) }
         currentCoroutineContext().ensureActive()
         changed(id)
         if (_state.value.selectedId == id) jobs.cancel("detail")
-        _state.update { it.copy(playlists = it.playlists.filterNot { p -> p.id == id },
+        val next = _state.value.playlists.filterNot { p -> p.id == id }
+        _state.update { it.copy(playlists = next,
             playlist = if (it.selectedId == id) null else it.playlist,
             detailLoading = if (it.selectedId == id) false else it.detailLoading,
             deletedId = id) }
-        load()
+        store?.savePlaylists(next)
+        if (online()) load()
     }
 
     fun consumeDeletion(id: Long) {
@@ -128,28 +156,100 @@ internal class PlaylistController(
     }
 
     fun add(id: Long, trackId: Long): Job? = mutate {
-        repository.add(id, trackId)
+        writeOrQueue(LibraryMutation("playlist_add", trackId = trackId, playlistId = id)) { repository.add(id, trackId) }
         currentCoroutineContext().ensureActive()
-        changed(id); refreshAfterWrite(id)
+        changed(id)
+        if (online()) refreshAfterWrite(id) else applyLocalAdd(id, trackId)
         onMessage(strings(R.string.app_view_model_23))
     }
     fun remove(id: Long, itemId: String): Job? = mutate {
-        repository.remove(id, itemId)
+        writeOrQueue(LibraryMutation("playlist_remove", playlistId = id, itemId = itemId)) { repository.remove(id, itemId) }
         currentCoroutineContext().ensureActive()
-        changed(id); refreshAfterWrite(id)
+        changed(id)
+        if (online()) refreshAfterWrite(id) else applyLocalRemove(id, itemId)
     }
-    fun move(playlist: Playlist, index: Int, delta: Int): Job? {
-        val next = index + delta
-        if (index !in playlist.tracks.indices || next !in playlist.tracks.indices) return null
+    fun move(playlist: Playlist, index: Int, delta: Int): Job? = reorder(playlist, index, index + delta)
+
+    fun reorder(playlist: Playlist, from: Int, to: Int): Job? {
+        if (from == to || from !in playlist.tracks.indices || to !in playlist.tracks.indices) return null
         return mutate {
             val ids = playlist.tracks.map { it.itemId }.toMutableList()
-            ids.add(next, ids.removeAt(index))
-            val saved = repository.reorder(playlist.id, ids)
+            ids.add(to, ids.removeAt(from))
+            val saved = try {
+                if (!online()) error("offline")
+                repository.reorder(playlist.id, ids)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (e is IOException || !online() || e.message == "offline") {
+                    outbox?.enqueue(LibraryMutation("playlist_reorder", playlistId = playlist.id, itemIds = ids))
+                    playlist.copy(tracks = ids.map { itemId -> playlist.tracks.first { it.itemId == itemId } })
+                } else throw e
+            }
             currentCoroutineContext().ensureActive()
             changed(playlist.id)
+            store?.savePlaylist(saved)
             if (_state.value.selectedId == playlist.id) _state.update { it.copy(playlist = saved) }
-            load()
+            if (online()) load()
         }
+    }
+
+    suspend fun hydrate() {
+        store?.playlists()?.let { cached -> _state.update { it.copy(playlists = cached) } }
+    }
+
+    private fun prefetchDetails(playlists: List<Playlist>) {
+        jobs.launch("details") {
+            for (playlist in playlists) {
+                currentCoroutineContext().ensureActive()
+                if (!online()) return@launch
+                runCatching { store?.savePlaylist(repository.get(playlist.id)) }
+            }
+        }
+    }
+
+    suspend fun flushOutbox() {
+        val pending = outbox?.pending().orEmpty()
+        if (pending.isEmpty() || !online()) return
+        val remaining = pending.filterNot { it.type.startsWith("playlist_") }.toMutableList()
+        for (mutation in pending.filter { it.type.startsWith("playlist_") }) {
+            try {
+                when (mutation.type) {
+                    "playlist_delete" -> repository.delete(mutation.playlistId)
+                    "playlist_add" -> repository.add(mutation.playlistId, mutation.trackId)
+                    "playlist_remove" -> repository.remove(mutation.playlistId, mutation.itemId)
+                    "playlist_reorder" -> repository.reorder(mutation.playlistId, mutation.itemIds)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { remaining += mutation }
+        }
+        outbox?.replace(remaining)
+        if (remaining.none { it.type.startsWith("playlist_") }) load()
+    }
+
+    private suspend fun writeOrQueue(mutation: LibraryMutation, write: suspend () -> Unit) {
+        try {
+            if (!online()) throw IOException("offline")
+            write()
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (e is IOException || !online()) outbox?.enqueue(mutation) ?: throw e
+            else throw e
+        }
+    }
+
+    private suspend fun applyLocalAdd(id: Long, trackId: Long) {
+        val current = _state.value.playlist?.takeIf { it.id == id } ?: store?.playlist(id) ?: return
+        val item = PlaylistItem(itemId = "local-$trackId-${current.tracks.size}", trackId = trackId)
+        val saved = current.copy(tracks = current.tracks + item, trackCount = current.trackCount + 1)
+        store?.savePlaylist(saved)
+        if (_state.value.selectedId == id) _state.update { it.copy(playlist = saved) }
+    }
+
+    private suspend fun applyLocalRemove(id: Long, itemId: String) {
+        val current = _state.value.playlist?.takeIf { it.id == id } ?: store?.playlist(id) ?: return
+        val saved = current.copy(tracks = current.tracks.filterNot { it.itemId == itemId }, trackCount = (current.trackCount - 1).coerceAtLeast(0))
+        store?.savePlaylist(saved)
+        if (_state.value.selectedId == id) _state.update { it.copy(playlist = saved) }
     }
 
     private fun refreshAfterWrite(id: Long) {

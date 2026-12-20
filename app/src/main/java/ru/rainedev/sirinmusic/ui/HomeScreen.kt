@@ -6,6 +6,7 @@ import ru.rainedev.sirinmusic.strings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,9 +20,14 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -46,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import ru.rainedev.sirinmusic.data.Mix
 import ru.rainedev.sirinmusic.data.Track
 import ru.rainedev.sirinmusic.data.FavoriteRecommendations
+import ru.rainedev.sirinmusic.playback.CollectionCacheProgress
+import ru.rainedev.sirinmusic.playback.mixCacheKey
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,7 +77,15 @@ fun HomeScreen(
     onRecommendationAlbum: (String, String) -> Unit,
     refreshing: Boolean,
     onRefresh: () -> Unit,
+    online: Boolean = true,
+    cachedTrackIds: Set<Long> = emptySet(),
+    cachedCollections: Set<String> = emptySet(),
+    cacheProgress: CollectionCacheProgress? = null,
+    onCacheMix: (String) -> Unit = {},
+    onCancelCache: () -> Unit = {},
 ) {
+    val shownFavorites = if (online) favorites else favorites.filter { it.key in cachedTrackIds }
+    val shownMixes = if (online) mixes else mixes.filter { mixCacheKey(it.kind) in cachedCollections }
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
     LazyVerticalGrid(columns = GridCells.Adaptive(360.dp), modifier = Modifier.fillMaxSize(),
@@ -82,8 +98,8 @@ fun HomeScreen(
                     Text(strings(R.string.home_screen_1), style = MaterialTheme.typography.headlineMedium)
                     Text(if (maturity == "ready") strings(R.string.home_screen_2) else strings(R.string.home_screen_3),
                         style = MaterialTheme.typography.bodyLarge)
-                    Button(onClick = onRadio, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        Text(strings(R.string.home_screen_4))
+                    Button(onClick = onRadio, enabled = online, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        Text(if (online) strings(R.string.home_screen_4) else strings(R.string.offline_radio_unavailable))
                     }
                 }
             }
@@ -91,37 +107,43 @@ fun HomeScreen(
 
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(onClick = onShare, enabled = !sharing, modifier = Modifier.weight(1f).fillMaxHeight(),
+                FilledTonalButton(onClick = onShare, enabled = online && !sharing, modifier = Modifier.weight(1f).fillMaxHeight(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
                     Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
                     Text(strings(R.string.home_screen_5), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 }
-                FilledTonalButton(onClick = onRefreshMixes, enabled = !refreshingMixes, modifier = Modifier.weight(1f).fillMaxHeight(),
+                FilledTonalButton(onClick = onRefreshMixes, enabled = online && !refreshingMixes, modifier = Modifier.weight(1f).fillMaxHeight(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
                     Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
                     Text(if (refreshingMixes) strings(R.string.home_screen_6) else strings(R.string.home_screen_7), modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 }
             }
         }
-        if (mixes.isNotEmpty()) {
+        if (shownMixes.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle(strings(R.string.home_screen_8)) }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(mixes, key = { it.kind }) { mix ->
+                    items(shownMixes, key = { it.kind }) { mix ->
+                        val key = mixCacheKey(mix.kind)
                         MixCard(
                             mix = mix,
                             url = artworkUrl(mix.coverTrackId?.let { "/api/artwork/$it" }, 256),
                             onClick = { onMix(mix.kind) },
+                            cached = key in cachedCollections,
+                            cacheProgress = cacheProgress?.takeIf { it.key == key },
+                            online = online,
+                            onCache = { onCacheMix(mix.kind) },
+                            onCancelCache = onCancelCache,
                         )
                     }
                 }
             }
         }
 
-        if (recommendations != null || recommendationsLoading || recommendationsError != null) {
+        if (online && (recommendations != null || recommendationsLoading || recommendationsError != null)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(strings(R.string.home_screen_9), style = MaterialTheme.typography.titleLarge)
@@ -181,9 +203,9 @@ fun HomeScreen(
         }
 
         item(span = { GridItemSpan(maxLineSpan) }) { TextButton(onClick = onFavorites, modifier = Modifier.padding(horizontal = 16.dp)) { Text(strings(R.string.home_screen_18)) } }
-        if (favorites.isNotEmpty()) {
+        if (shownFavorites.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle(strings(R.string.main_activity_8)) }
-            gridItems(favorites.take(20), key = { it.key }) { track ->
+            gridItems(shownFavorites.take(20), key = { it.key }) { track ->
                 RowCard(
                     artworkUrl = artworkUrl(track.artworkPath, 96),
                     title = track.title ?: "—",
@@ -197,27 +219,45 @@ fun HomeScreen(
 }
 
 @Composable
-private fun MixCard(mix: Mix, url: String?, onClick: () -> Unit) {
+private fun MixCard(mix: Mix, url: String?, onClick: () -> Unit, cached: Boolean = false,
+    cacheProgress: CollectionCacheProgress? = null, online: Boolean = true,
+    onCache: () -> Unit = {}, onCancelCache: () -> Unit = {}) {
     Surface(onClick = onClick, modifier = Modifier.width(176.dp), shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column {
-            Artwork(url, 176.dp, corner = 0.dp)
+            Box {
+                Artwork(url, 176.dp, corner = 0.dp)
+                if (online) {
+                    if (cacheProgress?.running == true) {
+                        IconButton(onClick = onCancelCache, modifier = Modifier.align(Alignment.TopEnd)) {
+                            Icon(Icons.Rounded.Close, strings(R.string.playlist_cache_cancel))
+                        }
+                    } else {
+                        IconButton(onClick = onCache, modifier = Modifier.align(Alignment.TopEnd)) {
+                            Icon(if (cached) Icons.Rounded.OfflinePin else Icons.Rounded.Download,
+                                if (cached) strings(R.string.playlist_cache_saved) else strings(R.string.mix_cache_save))
+                        }
+                    }
+                }
+            }
             Text(
-                mix.name,
+                mix.name.ifBlank { mix.title.orEmpty() },
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp),
             )
-            Row {
-                Text(
-                    mix.subtitle ?: trackCount(mix.tracks),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                )
+            Text(
+                mix.subtitle ?: trackCount(mix.tracks),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+            )
+            if (cacheProgress?.running == true) {
+                LinearProgressIndicator(progress = { if (cacheProgress.total == 0) 0f else cacheProgress.done / cacheProgress.total.toFloat() },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
             }
         }
     }

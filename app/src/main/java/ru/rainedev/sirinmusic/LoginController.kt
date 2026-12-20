@@ -91,9 +91,9 @@ internal class LoginController(
                         404 -> strings(R.string.app_view_model_6)
                         401 -> strings(R.string.app_view_model_7)
                         409 -> strings(R.string.app_view_model_8)
-                        else -> e.message
-                    } else e.message
-                    _state.update { it.copy(error = error ?: strings(R.string.account_activity_2)) }
+                        else -> e.userMessage()
+                    } else e.userMessage()
+                    _state.update { it.copy(error = error) }
                 }
             } finally { if (current()) _state.update { it.copy(checking = false) } }
         }

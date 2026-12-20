@@ -37,7 +37,7 @@ internal class ProfileController(
                 if (current("read:$section")) _state.update { apply(it, value).copy(errors = it.errors - section) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (current("read:$section")) _state.update { it.copy(errors = it.errors + (section to (e.message ?: strings(R.string.app_view_model_11)))) }
+                if (current("read:$section")) _state.update { it.copy(errors = it.errors + (section to e.userMessage(R.string.app_view_model_11))) }
             } finally { if (current("read:$section")) _state.update { it.copy(loading = it.loading - section) } }
         }
     }
@@ -116,7 +116,7 @@ internal class ProfileController(
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (current("write:$key")) {
-                    val message = e.message ?: strings(R.string.account_activity_2)
+                    val message = e.userMessage()
                     _state.update { it.copy(errors = it.errors + (section to message)) }
                     onMessage(message)
                 }

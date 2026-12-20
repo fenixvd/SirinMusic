@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -97,7 +98,7 @@ private fun SirinContent(app: SirinApp, onPlayerNavigationConsumed: () -> Unit) 
     val pendingLink by vm.pendingLink.value.collectAsStateWithLifecycle()
     val openPlayer by vm.pendingPlayerNavigation.requested.collectAsStateWithLifecycle()
     val player by vm.playback.ui.collectAsStateWithLifecycle()
-    FeedbackToast(state.message, player.error, vm::dismissMessage, vm.playback::dismissError)
+    FeedbackToast(state.message, player.error, state.offline, vm::dismissMessage, vm.playback::dismissError)
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner, vm) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -145,7 +146,7 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
         Destination("library", strings(R.string.main_activity_3), Icons.Rounded.LibraryMusic),
         Destination("playlists", strings(R.string.main_activity_4), Icons.AutoMirrored.Rounded.QueueMusic),
         Destination("profile", strings(R.string.main_activity_5), Icons.Rounded.Person))
-    val isDetail = route == "now" || route == "lyrics" || route == "favorites" || route.startsWith("playlist/") || route.startsWith("pick/")
+    val isDetail = route == "now" || route == "lyrics" || route == "favorites" || route.startsWith("playlist/") || route.startsWith("pick/") || route.startsWith("mix/")
     var addTrackId by rememberSaveable { mutableStateOf<Long?>(null) }
     fun mainRoute(target: String) {
         nav.navigate(target) {
@@ -167,6 +168,7 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
         route == "favorites" -> strings(R.string.main_activity_8)
         route.startsWith("pick/") -> strings(R.string.main_activity_9)
         route.startsWith("playlist/") -> strings(R.string.main_activity_10)
+        route.startsWith("mix/") -> state.mixDetail.title.ifBlank { strings(R.string.mix_detail_title) }
         else -> destinations.firstOrNull { it.route == route }?.label ?: "Sirin Music"
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -209,17 +211,35 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                     }
                 }) { padding ->
                 Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-                NavHost(modifier = Modifier.widthIn(max = if (route == "profile" || route == "lyrics") 760.dp else 1200.dp).fillMaxSize(), navController = nav, startDestination = "home") {
+                Column(Modifier.fillMaxSize()) {
+                if (state.offline) {
+                    Text(strings(R.string.offline_banner), style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val density = LocalDensity.current
+                NavHost(
+                    modifier = Modifier.widthIn(max = if (route == "profile" || route == "lyrics") 760.dp else 1200.dp).weight(1f).fillMaxSize(),
+                    navController = nav,
+                    startDestination = "home",
+                    enterTransition = { with(density) { screenEnter(initialState.routeKey(), targetState.routeKey(), popping = false) } },
+                    exitTransition = { with(density) { screenExit(initialState.routeKey(), targetState.routeKey(), popping = false) } },
+                    popEnterTransition = { with(density) { screenEnter(initialState.routeKey(), targetState.routeKey(), popping = true) } },
+                    popExitTransition = { with(density) { screenExit(initialState.routeKey(), targetState.routeKey(), popping = true) } },
+                ) {
                     composable("home") {
                         HomeScreen(state.mixes, state.favorites, player.maturity, vm::artworkUrl,
-                            { vm.playback.startRadio() }, { vm.playback.playMix(it) }, { vm.playback.playFavorite(it) }, padding,
+                            { vm.playback.startRadio() }, { nav.navigate("mix/$it") }, { vm.playback.playFavorite(it) }, padding,
                             onFavorites = { nav.navigate("favorites") }, onShare = vm::shareRadio,
                             onRefreshMixes = vm::refreshServerMixes, refreshingMixes = "mix-refresh" in state.busy, sharing = "shares" in state.busy,
                             recommendations = state.favoriteRecommendations, recommendationsLoading = state.favoriteRecommendationsLoading,
                             recommendationsError = state.favoriteRecommendationsError, onRefreshRecommendations = vm::loadFavoriteRecommendations,
                             onRecommendationTrack = { vm.playback.playTrack(it) }, onRecommendationArtist = { vm.playback.playArtist(it) },
                             onRecommendationAlbum = { artist, album -> vm.playback.playAlbum(artist, album) },
-                            refreshing = state.libraryLoading, onRefresh = { vm.refreshContent() })
+                            refreshing = state.libraryLoading, onRefresh = { vm.refreshContent() }, online = !state.offline,
+                            cachedTrackIds = state.cachedTrackIds, cachedCollections = state.cachedCollections,
+                            cacheProgress = state.playlistCache, onCacheMix = vm::cacheMix,
+                            onCancelCache = vm::cancelPlaylistCache)
                     }
                     composable("library") {
                         LibraryScreen(state, player.ratings, player.ratingPending, player.sessionId != null, vm::artworkUrl, { vm.playback.playTrack(it) },
@@ -240,8 +260,9 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                         val id = backStack.arguments!!.getLong("id")
                         LaunchedEffect(id) { vm.openPlaylist(id) }
                         DisposableEffect(id) { onDispose { vm.closePlaylist() } }
-                        PlaylistDetailScreen(state, vm::artworkUrl, vm.playback::playPlaylist, vm::openPlaylistEditor, vm::deletePlaylist,
-                            vm::removeFromPlaylist, vm::movePlaylistItem, { nav.navigate("pick/$id") }, { vm.openPlaylist(id) }, padding)
+                        PlaylistDetailScreen(state, player, vm::artworkUrl, vm.playback::playPlaylist, vm::openPlaylistEditor, vm::deletePlaylist,
+                            vm::removeFromPlaylist, vm::movePlaylistItem, vm::reorderPlaylistItem, { nav.navigate("pick/$id") }, { vm.openPlaylist(id) }, padding,
+                            onCache = vm::cachePlaylist, onCancelCache = vm::cancelPlaylistCache)
                         LaunchedEffect(state.playlistState.deletedId) {
                             if (state.playlistState.deletedId == id) {
                                 vm.consumePlaylistDeletion(id)
@@ -256,18 +277,27 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                             vm.playback::rate, { vm.addToPlaylist(id, it) }, padding, selectionMode = true,
                             onRefresh = { vm.refreshContent() })
                     }
+                    composable("mix/{kind}", arguments = listOf(navArgument("kind") { type = NavType.StringType })) { backStack ->
+                        val kind = backStack.arguments!!.getString("kind").orEmpty()
+                        LaunchedEffect(kind) { vm.openMix(kind) }
+                        DisposableEffect(kind) { onDispose { vm.closeMix() } }
+                        MixDetailScreen(state, player, vm::artworkUrl, vm::playMixTrack, vm::reorderMixTrack, { vm.openMix(kind) }, padding,
+                            onCache = vm::cacheMix, onCancelCache = vm::cancelPlaylistCache)
+                    }
                     composable("now") {
                         NowPlayingScreen(player, vm::artworkUrl, vm.playback::togglePlay, { vm.playback.skip() },
                             vm.playback::dislike, { player.current?.let { vm.toggleFavorite(it.key) } }, vm.playback::seekTo,
-                            { id, index -> if (player.fixed) vm.playback.jumpToIndex(index) else vm.playback.jumpTo(id) }, padding, onLike = vm.playback::like,
+                            { id, index -> if (player.fixed) vm.playback.jumpToIndex(index) else vm.playback.jumpTo(id) },
+                            vm::reorderPlayingQueue, padding, onLike = vm.playback::like,
                             onLyrics = { nav.navigate("lyrics") }, onAddToPlaylist = { addTrackId = player.current?.key },
                             onRadioFromTrack = { player.current?.let { vm.playback.startRadio(it.key) } },
                             onToggleRepeat = vm.playback::toggleRepeat,
                             favoriteBusy = player.current?.let { "favorite:${it.key}" in state.busy } == true,
-                            onPrevious = { vm.playback.previous() })
+                            onPrevious = { vm.playback.previous() },
+                            onCacheQueue = vm::cacheCurrentQueue, cacheEnabled = !state.offline && player.fixed)
                     }
                     composable("lyrics") { LyricsScreen(app.api, player, vm.playback::seekTo, padding,
-                        connectionKey = vm.savedUrl + "|" + vm.savedToken) }
+                        connectionKey = vm.savedUrl + "|" + vm.savedToken, store = app.libraryStore) }
                     composable("profile") {
                         LaunchedEffect(Unit) { vm.loadProfile() }
                         ProfileScreen(vm.savedUrl, state.serverTracks, state.serverVersion, player.maturity, state.profile,
@@ -282,6 +312,7 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                                 catch (e: Exception) { vm.showMessage(strings(R.string.main_activity_12)) }
                             }, onRevokeShare = vm::revokeShare)
                     }
+                }
                 }
                 }
             }

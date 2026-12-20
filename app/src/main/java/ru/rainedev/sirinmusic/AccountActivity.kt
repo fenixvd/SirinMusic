@@ -82,7 +82,7 @@ private fun AccountScreen(app: SirinApp, api: AccountApi?, onBack: () -> Unit) {
     val action = ru.rainedev.sirinmusic.ui.rememberScreenAction(
         onStart = { busy = true; error = null; notice = null },
         onError = { e ->
-            error = e.message ?: strings(R.string.account_activity_2)
+            error = e.userMessage()
             if ((e as? ApiException)?.code == 401) { me = null; issuedDevice = null; issuedInvite = null; qr = null }
         },
         onFinish = { busy = false },
