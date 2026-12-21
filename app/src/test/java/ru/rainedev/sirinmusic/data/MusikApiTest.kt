@@ -5,6 +5,7 @@ import java.net.InetSocketAddress
 import java.util.concurrent.LinkedBlockingQueue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
@@ -394,16 +395,61 @@ class MusikApiTest : ru.rainedev.sirinmusic.LocalizedTest() {
 
     @Test fun playbackClaimKeepsPositionListeningAndDeviceIdentity() = runBlocking {
         body = """{"ok":true,"state":{"session_id":"session","track_id":42,"position_sec":37.5,"listened_sec":28.0,"playing":true,"client_id":"phone"}}"""
-        val reply = api.savePlaybackState(PlaybackState("session",42,37.5,28.0,true,"phone"),true)
+        val reply = api.savePlaybackState(PlaybackState("session",42,37.5,28.0,true,"phone", deviceId = "android-device"),true)
         val request = requests.take()
         assertEquals("PUT",request.first)
         assertEquals("/api/playback/state",request.second)
         val payload = Json.parseToJsonElement(request.third).jsonObject
         assertEquals("true",payload.getValue("claim").jsonPrimitive.content)
         assertEquals("phone",payload.getValue("client_id").jsonPrimitive.content)
+        assertEquals("android-device",payload.getValue("device_id").jsonPrimitive.content)
         assertEquals(28.0,payload.getValue("listened_sec").jsonPrimitive.content.toDouble(),0.001)
         assertEquals(37.5,reply.state!!.positionSec,0.001)
         assertTrue(reply.ok)
+    }
+
+    @Test fun playbackStateWithoutDeviceIdKeepsLegacyPayload() = runBlocking {
+        body = """{"ok":true,"state":{"track_id":42}}"""
+        api.savePlaybackState(PlaybackState("session",42,0.0,0.0,true,"phone"),true)
+        val payload = Json.parseToJsonElement(requests.take().third).jsonObject
+        assertFalse(payload.containsKey("device_id"))
+    }
+
+    @Test fun deviceRegistrationLongPollAndAckUseProfileRoutes() = runBlocking {
+        body = """{"ok":true}"""
+        api.registerDevice("android-c1", "Sirin Music · Pixel", "android", listOf("play_session", "pause"))
+        val registration = requests.take()
+        assertEquals("POST", registration.first)
+        assertEquals("/api/devices/register", registration.second)
+        val registrationPayload = Json.parseToJsonElement(registration.third).jsonObject
+        assertEquals("android-c1", registrationPayload.getValue("device_id").jsonPrimitive.content)
+        assertEquals("Sirin Music · Pixel", registrationPayload.getValue("name").jsonPrimitive.content)
+        assertEquals("android", registrationPayload.getValue("kind").jsonPrimitive.content)
+        assertEquals("true", registrationPayload.getValue("controllable").jsonPrimitive.content)
+        assertEquals(listOf("play_session", "pause"),
+            registrationPayload.getValue("capabilities").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("Bearer fixture-token", authorization.take())
+
+        body = """{"commands":[{"id":"cmd-1","action":"seek","payload":{"position_sec":12.5}}]}"""
+        val polled = api.pollDeviceCommands("android-c1", 20)
+        val pollRequest = requests.take()
+        assertEquals("GET", pollRequest.first)
+        assertEquals("/api/devices/android-c1/commands?wait=20", pollRequest.second)
+        assertEquals("cmd-1", polled.commands.single().id)
+        assertEquals("seek", polled.commands.single().action)
+        assertEquals(12.5, polled.commands.single().payload.getValue("position_sec").jsonPrimitive.content.toDouble(), 0.001)
+        assertEquals("Bearer fixture-token", authorization.take())
+
+        body = """{"ok":true}"""
+        api.ackDeviceCommand("android-c1", "cmd-1", true, "", """{"track_id":42}""")
+        val ackRequest = requests.take()
+        assertEquals("POST", ackRequest.first)
+        assertEquals("/api/devices/android-c1/commands/cmd-1/ack", ackRequest.second)
+        val ackPayload = Json.parseToJsonElement(ackRequest.third).jsonObject
+        assertEquals("true", ackPayload.getValue("ok").jsonPrimitive.content)
+        assertEquals("", ackPayload.getValue("error").jsonPrimitive.content)
+        assertEquals(42L, ackPayload.getValue("result").jsonObject.getValue("track_id").jsonPrimitive.content.toLong())
+        assertEquals("Bearer fixture-token", authorization.take())
     }
 
     @Test fun ownershipRejectionRemainsVisibleEvenWithHttp200() = runBlocking {

@@ -131,10 +131,24 @@ class MusikApi(private val settings: ConnectionSettings) {
 
     suspend fun playbackState(): PlaybackStateReply = get("/api/playback/state")
     suspend fun savePlaybackState(state: PlaybackState, claim: Boolean): PlaybackStateReply {
-        val body = """{"session_id":${quote(state.sessionId)},"track_id":${state.trackId},"position_sec":${fmt(state.positionSec)},"listened_sec":${fmt(state.listenedSec)},"playing":${state.playing},"client_id":${quote(state.clientId)},"claim":$claim}"""
+        val device = if (state.deviceId.isNotBlank()) """"device_id":${quote(state.deviceId)},""" else ""
+        val body = """{"session_id":${quote(state.sessionId)},"track_id":${state.trackId},"position_sec":${fmt(state.positionSec)},"listened_sec":${fmt(state.listenedSec)},"playing":${state.playing},"client_id":${quote(state.clientId)},${device}"claim":$claim}"""
         return json.decodeFromString(raw("/api/playback/state", body, "PUT"))
     }
     suspend fun now(sessionId: String): RadioStart = get("/api/now?session_id=${segment(sessionId)}")
+
+    suspend fun registerDevice(deviceId: String, name: String, kind: String, capabilities: List<String>) {
+        val body = """{"device_id":${quote(deviceId)},"name":${quote(name)},"kind":${quote(kind)},"controllable":true,"capabilities":[${capabilities.joinToString(",") { quote(it) }}]}"""
+        raw("/api/devices/register", body)
+    }
+
+    suspend fun pollDeviceCommands(deviceId: String, waitSeconds: Int = 20): DeviceCommandsReply =
+        get("/api/devices/${segment(deviceId)}/commands?wait=${waitSeconds.coerceIn(0, 25)}")
+
+    suspend fun ackDeviceCommand(deviceId: String, commandId: String, ok: Boolean, error: String = "", result: String? = null) {
+        val body = """{"ok":$ok,"error":${quote(error)},"result":${result ?: "null"}}"""
+        raw("/api/devices/${segment(deviceId)}/commands/${segment(commandId)}/ack", body)
+    }
     suspend fun artistPhotos(): ArtistPhotosReply = get("/api/artist-photos")
 
     suspend fun trackDetails(id: Long): Track = get("/api/tracks/$id")
