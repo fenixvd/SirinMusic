@@ -2,6 +2,7 @@ package ru.rainedev.sirinmusic.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 // Поля сняты с живого сервера (GET /api/… на musik 1.0.0), а не придуманы.
 // Всё необязательное помечено nullable: сервер опускает часть полей в разных ответах.
@@ -278,11 +279,22 @@ data class PlaybackState(
     @SerialName("listened_sec") val listenedSec: Double = 0.0,
     val playing: Boolean = false,
     @SerialName("client_id") val clientId: String = "",
-    @SerialName("updated_at") val updatedAt: String = "")
+    @SerialName("updated_at") val updatedAt: String = "",
+    @SerialName("device_id") val deviceId: String = "")
 
 @Serializable
 data class PlaybackStateReply(val ok: Boolean = false, val state: PlaybackState? = null,
     val track: Track? = null)
+
+@Serializable
+data class DeviceCommand(
+    val id: String = "",
+    val action: String = "",
+    val payload: JsonObject = JsonObject(emptyMap()),
+)
+
+@Serializable
+data class DeviceCommandsReply(val commands: List<DeviceCommand> = emptyList())
 
 @Serializable
 data class ArtistPhotosReply(val photos: Map<String, String> = emptyMap(), val count: Int = 0)
