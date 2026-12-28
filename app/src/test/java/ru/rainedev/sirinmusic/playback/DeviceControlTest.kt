@@ -96,15 +96,17 @@ class DeviceControlTest {
         assertEquals("false", result.getValue("playing").jsonPrimitive.content)
     }
 
-    @Test fun deviceCommandRoutesControlActionsAndDefaultsInvalidNumbersToZero() = runBlocking {
+    @Test fun deviceCommandRejectsInvalidNumbersButAcceptsExplicitZero() = runBlocking {
         val playback = FakePlayback()
         val seekAck = executeDeviceCommand(
             DeviceCommand("s", "seek", buildJsonObject { put("position_sec", "bad") }), playback,
         )
-        assertTrue(seekAck.ok)
-        assertEquals(0.0, playback.seek!!, 0.0)
+        assertEquals("bad_payload", seekAck.error)
+        assertNull(playback.seek)
         val volumeAck = executeDeviceCommand(DeviceCommand("v", "volume", JsonObject(emptyMap())), playback)
-        assertTrue(volumeAck.ok)
+        assertEquals("bad_payload", volumeAck.error)
+        assertNull(playback.volume)
+        assertTrue(executeDeviceCommand(DeviceCommand("v2", "volume", buildJsonObject { put("level", 0) }), playback).ok)
         assertEquals(0.0, playback.volume!!, 0.0)
         assertTrue(executeDeviceCommand(DeviceCommand("p", "pause"), playback).ok)
         assertTrue(executeDeviceCommand(DeviceCommand("r", "resume"), playback).ok)
@@ -167,6 +169,31 @@ class DeviceControlTest {
         assertEquals(1, executions)
         assertEquals(2, acks.size)
         assertTrue(acks.all { it.ok && it.result == """{"track_id":42}""" })
+    }
+
+    @Test fun redeliveryAfterRestartUsesSavedResult() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("sirin-device").toFile()
+        try {
+            var executions = 0
+            repeat(2) {
+                var active = true
+                val api = object : DeviceControlApi {
+                    override suspend fun registerDevice(deviceId: String, name: String, kind: String, capabilities: List<String>) = Unit
+                    override suspend fun pollDeviceCommands(deviceId: String, waitSeconds: Int) =
+                        DeviceCommandsReply(listOf(DeviceCommand("same", "next")))
+                    override suspend fun ackDeviceCommand(deviceId: String, commandId: String, ok: Boolean, error: String, result: String?) {
+                        active = false
+                        assertEquals("42", result)
+                        if (it == 0) throw java.io.IOException("ACK lost")
+                    }
+                }
+                DeviceControl(api, "device", "device", { active }, {
+                    executions++
+                    DeviceCommandAck(true, result = "42")
+                }, journal = dir.resolve("acks.json")).run()
+            }
+            assertEquals(1, executions)
+        } finally { dir.deleteRecursively() }
     }
 
     @Test fun failedExecutionIsAcknowledgedWithItsCode() = runBlocking {

@@ -6,6 +6,24 @@ import org.junit.Test
 import ru.rainedev.sirinmusic.data.*
 
 class FavoritesControllerTest : LocalizedTest() {
+    @Test fun lostToggleReplyDoesNotUndoConfirmedFavorite() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("sirin-favorites").toFile()
+        try {
+            coroutineScope {
+                val repo = Repository()
+                val outbox = LibraryOutbox(dir.resolve("pending.json"))
+                repo.write = {
+                    repo.list = { FavoritesReply(tracks = listOf(FavoriteEntry(trackId = 7))) }
+                    throw java.io.IOException("lost reply")
+                }
+                val controller = FavoritesController(this, repo, {}, { fail(it) }, outbox = outbox)
+                controller.toggleTrack(Track(id = 7))!!.join()
+                controller.flushOutbox()
+                assertEquals(1, repo.writes)
+                assertTrue(outbox.pending().isEmpty())
+            }
+        } finally { dir.deleteRecursively() }
+    }
     private class Repository : FavoritesRepository {
         var list: suspend () -> FavoritesReply = { FavoritesReply() }
         var recommend: suspend () -> FavoriteRecommendations = { FavoriteRecommendations() }

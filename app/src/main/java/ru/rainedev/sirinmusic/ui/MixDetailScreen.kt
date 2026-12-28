@@ -92,7 +92,7 @@ fun MixDetailScreen(
                     Text(strings(R.string.lyrics_screen_8))
                 }
             }
-            itemsIndexed(shown, key = { _, t -> t.key }) { index, track ->
+            itemsIndexed(shown, key = { i, t -> "${reorder.order.getOrElse(i) { i }}:${t.key}" }) { index, track ->
                 val sourceIndex = if (reorder.dragging) reorder.order.getOrElse(index) { index } else index
                 QueueTrackRow(
                     artworkUrl = if (track.ready) artworkUrl(track.artworkPath, 96) else null,

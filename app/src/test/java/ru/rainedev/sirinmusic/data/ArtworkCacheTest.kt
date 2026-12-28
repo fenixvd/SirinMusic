@@ -6,6 +6,16 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class ArtworkCacheTest {
+    @Test fun sameArtworkPathOnTwoServersIsIsolated() {
+        var profile = "A"
+        val cache = ArtworkCache(folder.newFolder("scoped")) { profile }
+        cache.store("/api/artwork/7", 96, byteArrayOf(1))
+        profile = "B"
+        assertNull(cache.localFile("/api/artwork/7", 96))
+        cache.store("/api/artwork/7", 96, byteArrayOf(2))
+        profile = "A"
+        assertArrayEquals(byteArrayOf(1), cache.localFile("/api/artwork/7", 96)!!.readBytes())
+    }
     @get:Rule val folder = TemporaryFolder()
 
     @Test fun fileNameSnapsWidthAndIgnoresQuery() {

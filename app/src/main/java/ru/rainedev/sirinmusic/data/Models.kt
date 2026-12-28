@@ -44,6 +44,7 @@ data class Track(
 
 @Serializable
 data class RadioStart(
+    val index: Int? = null,
     @SerialName("session_id") val sessionId: String? = null,
     val current: Track? = null,
     val queue: List<Track> = emptyList(),

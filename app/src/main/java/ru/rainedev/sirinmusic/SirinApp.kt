@@ -22,11 +22,15 @@ class SirinApp : Application(), SingletonImageLoader.Factory {
 
     val imageCache by lazy { ru.rainedev.sirinmusic.data.ImageCache(this) }
 
-    val artworkCache by lazy { ru.rainedev.sirinmusic.data.ArtworkCache(this) }
+    val artworkCache by lazy { ru.rainedev.sirinmusic.data.ArtworkCache(this) { libraryStore.profileKey } }
 
     val audioCache by lazy { ru.rainedev.sirinmusic.playback.AudioCache(this) }
 
-    val libraryStore by lazy { ru.rainedev.sirinmusic.data.LocalLibraryStore(this) }
+    val libraryStore by lazy {
+        ru.rainedev.sirinmusic.data.LocalLibraryStore(this).apply {
+            bind(ru.rainedev.sirinmusic.data.LocalLibraryStore.connectionKey(settings.baseUrl, settings.token))
+        }
+    }
     val libraryOutbox by lazy { ru.rainedev.sirinmusic.data.LibraryOutbox(java.io.File(filesDir, "library/outbox.json")) }
     val playbackOutbox by lazy { ru.rainedev.sirinmusic.playback.PlaybackOutbox(java.io.File(filesDir, "library/playback-outbox.json")) }
     val networkMonitor by lazy { ru.rainedev.sirinmusic.data.NetworkMonitor(this) }

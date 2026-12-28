@@ -4,6 +4,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,6 +18,8 @@ import kotlinx.serialization.json.contentOrNull
 import ru.rainedev.sirinmusic.data.ApiException
 import ru.rainedev.sirinmusic.data.DeviceCommand
 import ru.rainedev.sirinmusic.data.DeviceCommandsReply
+import ru.rainedev.sirinmusic.data.apiJson
+import ru.rainedev.sirinmusic.data.atomicWrite
 
 internal const val DEVICE_KIND_ANDROID = "android"
 internal const val DEVICE_POLL_WAIT_SECONDS = 20
@@ -28,6 +35,7 @@ internal interface DeviceControlApi {
     suspend fun ackDeviceCommand(deviceId: String, commandId: String, ok: Boolean, error: String = "", result: String? = null)
 }
 
+@Serializable
 internal data class DeviceCommandAck(val ok: Boolean, val error: String = "", val result: String? = null)
 
 internal class DeviceCommandError(val code: String) : Exception(code)
@@ -66,10 +74,10 @@ internal suspend fun executeDeviceCommand(command: DeviceCommand, playback: Devi
             }
             "pause" -> playback.pausePlayback()
             "resume" -> playback.resumePlayback()
-            "seek" -> playback.seekTo(command.payload.doubleValue("position_sec") ?: 0.0)
+            "seek" -> playback.seekTo(command.payload.number("position_sec"))
             "next" -> playback.nextTrack()
             "previous" -> playback.previousTrack()
-            "volume" -> playback.setVolume(command.payload.doubleValue("level") ?: 0.0)
+            "volume" -> playback.setVolume(command.payload.number("level"))
             else -> throw DeviceCommandError("unknown_action")
         }
         DeviceCommandAck(true, result = result.toJson())
@@ -85,8 +93,9 @@ internal suspend fun executeDeviceCommand(command: DeviceCommand, playback: Devi
 private fun JsonObject.stringValue(name: String): String? =
     (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
 
-private fun JsonObject.doubleValue(name: String): Double? =
-    (this[name] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+private fun JsonObject.number(name: String): Double =
+    (this[name] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.takeIf { it.isFinite() }
+        ?: throw DeviceCommandError("bad_payload")
 
 private fun JsonObject.boolValue(name: String, default: Boolean): Boolean {
     val primitive = this[name] as? JsonPrimitive ?: return default
@@ -108,12 +117,19 @@ internal class DeviceControl(
     private val capabilities: List<String> = DEVICE_CAPABILITIES,
     private val pollWaitSeconds: Int = DEVICE_POLL_WAIT_SECONDS,
     private val backoff: suspend (Long) -> Unit = { delay(it) },
+    private val journal: File? = null,
 ) {
     private val seen = LinkedHashMap<String, DeviceCommandAck>()
     private var registered = false
     private var retryMs = 1000L
 
     suspend fun run() {
+        journal?.let { file ->
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { apiJson.decodeFromString<Map<String, DeviceCommandAck>>(file.readText()) }.getOrNull()
+            }
+            if (saved != null) seen.putAll(saved)
+        }
         while (currentCoroutineContext().isActive && stillCurrent()) {
             try {
                 if (!registered) {
@@ -170,11 +186,17 @@ internal class DeviceControl(
         }
     }
 
-    private fun remember(id: String, ack: DeviceCommandAck) {
+    private suspend fun remember(id: String, ack: DeviceCommandAck) {
         if (seen.size >= SEEN_LIMIT) {
             seen.remove(seen.keys.first())
         }
         seen[id] = ack
+        journal?.let { file ->
+            withContext(Dispatchers.IO) {
+                file.parentFile?.mkdirs()
+                file.atomicWrite(apiJson.encodeToString(seen.toMap()))
+            }
+        }
     }
 
     private companion object {

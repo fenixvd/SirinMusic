@@ -228,8 +228,7 @@ fun NowPlayingScreen(
         }
     }
 
-    val currentId = track?.key
-    val currentIndex = currentTrackIndex(ui.queue.map { it.key }, currentId)
+    val currentIndex = ru.rainedev.sirinmusic.playback.OfflineQueueEngine.currentIndex(ui.queue, track, ui.queueIndex)
     val reorder = rememberQueueReorderState()
     val shownQueue = reorder.shown(ui.queue)
     val rowHeight = queueRowHeightPx()
@@ -245,7 +244,7 @@ fun NowPlayingScreen(
                     title = t.title ?: "—",
                     subtitle = listOfNotNull(t.artist, trackWhyLabel(t)).joinToString(" · "),
                     subtitleMaxLines = Int.MAX_VALUE,
-                    current = t.key == currentId,
+                    current = sourceIndex == currentIndex,
                     reorderable = reorderable,
                     dragging = reorder.draggingIndex == index,
                     dragOffset = reorder.dragOffset,

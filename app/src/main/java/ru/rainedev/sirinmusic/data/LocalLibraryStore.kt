@@ -38,6 +38,9 @@ data class LastPlaybackRecord(
     val ended: Boolean = false,
     val repeatOne: Boolean = false,
     val repeatAll: Boolean = false,
+    val queueIndex: Int = -1,
+    val localOrder: Boolean = false,
+    val sourceKey: String? = null,
 )
 
 /** JSON-снимки библиотеки в filesDir: каталог переживает отсутствие сети и перезапуск. */
@@ -47,11 +50,18 @@ class LocalLibraryStore(private val root: File) {
     private val mutex = Mutex()
     private val json = apiJson
 
-    suspend fun bind(connectionKey: String) = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            root.mkdirs()
-            File(root, "connection").writeText(connectionKey)
-        }
+    @Volatile private var profile = "default" to File(root, hash("default"))
+    internal val profileKey get() = profile.first
+    internal val profileDir get() = profile.second
+
+    fun bind(connectionKey: String) {
+        profile = connectionKey to File(root, hash(connectionKey))
+    }
+
+    // Фиксируем каталог до ожидания блокировки: за это время профиль может смениться.
+    private suspend fun <T> inProfile(block: File.() -> T): T {
+        val directory = profileDir
+        return mutex.withLock { withContext(Dispatchers.IO) { directory.block() } }
     }
 
     suspend fun catalog(): CatalogRecord? = read("catalog.json")
@@ -64,21 +74,17 @@ class LocalLibraryStore(private val root: File) {
     suspend fun savePlaylists(value: List<Playlist>) = write("playlists.json", PlaylistsRecord(value))
 
     suspend fun playlist(id: Long): Playlist? = read("playlist-$id.json")
-    suspend fun savedPlaylists(): List<Playlist> = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            dir().listFiles().orEmpty()
-                .filter { it.name.startsWith("playlist-") && it.name.endsWith(".json") }
-                .mapNotNull { readUnlocked<Playlist>(it.name) }
-        }
+    suspend fun savedPlaylists(): List<Playlist> = inProfile {
+        listFiles().orEmpty()
+            .filter { it.name.startsWith("playlist-") && it.name.endsWith(".json") }
+            .mapNotNull { readUnlocked<Playlist>(it.name) }
     }
-    suspend fun savePlaylist(value: Playlist) = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            writeUnlocked("playlist-${value.id}.json", value)
-            val list = readUnlocked<PlaylistsRecord>("playlists.json")?.playlists.orEmpty()
-            val summary = value.copy(tracks = emptyList())
-            val next = if (list.any { it.id == value.id }) list.map { if (it.id == value.id) summary else it } else list + summary
-            writeUnlocked("playlists.json", PlaylistsRecord(next))
-        }
+    suspend fun savePlaylist(value: Playlist) = inProfile {
+        writeUnlocked("playlist-${value.id}.json", value)
+        val list = readUnlocked<PlaylistsRecord>("playlists.json")?.playlists.orEmpty()
+        val summary = value.copy(tracks = emptyList())
+        val next = if (list.any { it.id == value.id }) list.map { if (it.id == value.id) summary else it } else list + summary
+        writeUnlocked("playlists.json", PlaylistsRecord(next))
     }
 
     suspend fun mixes(): MixesRecord? = read("mixes.json")
@@ -86,12 +92,10 @@ class LocalLibraryStore(private val root: File) {
 
     suspend fun collection(key: String): CachedCollection? = read(collectionFileName(key))
     suspend fun saveCollection(value: CachedCollection) = write(collectionFileName(value.key), value)
-    suspend fun savedCollections(): List<CachedCollection> = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            dir().listFiles().orEmpty()
-                .filter { it.name.startsWith("collection-") && it.name.endsWith(".json") }
-                .mapNotNull { readUnlocked<CachedCollection>(it.name) }
-        }
+    suspend fun savedCollections(): List<CachedCollection> = inProfile {
+        listFiles().orEmpty()
+            .filter { it.name.startsWith("collection-") && it.name.endsWith(".json") }
+            .mapNotNull { readUnlocked<CachedCollection>(it.name) }
     }
 
     suspend fun artistPhotos(): Map<String, String>? = read("artist-photos.json")
@@ -102,40 +106,26 @@ class LocalLibraryStore(private val root: File) {
 
     suspend fun lastPlayback(): LastPlaybackRecord? = read("playback.json")
     suspend fun saveLastPlayback(value: LastPlaybackRecord) = write("playback.json", value)
-    suspend fun clearLastPlayback() = mutex.withLock { withContext(Dispatchers.IO) { file("playback.json").delete() } }
-
-    suspend fun clear() = mutex.withLock {
-        withContext(Dispatchers.IO) { dir().deleteRecursively(); root.mkdirs() }
+    suspend fun clearLastPlayback(profile: File = profileDir) = mutex.withLock {
+        withContext(Dispatchers.IO) { File(profile, "playback.json").delete() }
     }
 
-    private fun connectionKey(): String = File(root, "connection").takeIf { it.isFile }?.readText().orEmpty()
-
-    private fun dir(): File = File(root, hash(connectionKey().ifBlank { "default" })).also { it.mkdirs() }
-
-    private fun file(name: String) = File(dir(), name)
-
-    private suspend inline fun <reified T> read(name: String): T? = mutex.withLock {
-        withContext(Dispatchers.IO) { readUnlocked(name) }
+    suspend fun clear(profile: File = profileDir) = mutex.withLock {
+        withContext(Dispatchers.IO) { profile.deleteRecursively() }
     }
 
-    private suspend inline fun <reified T> write(name: String, value: T) = mutex.withLock {
-        withContext(Dispatchers.IO) { writeUnlocked(name, value) }
-    }
+    private suspend inline fun <reified T> read(name: String): T? = inProfile { readUnlocked<T>(name) }
+    private suspend inline fun <reified T> write(name: String, value: T) = inProfile { writeUnlocked(name, value) }
 
-    private inline fun <reified T> readUnlocked(name: String): T? {
-        val target = file(name)
+    private inline fun <reified T> File.readUnlocked(name: String): T? {
+        val target = resolve(name)
         if (!target.isFile) return null
         return runCatching { json.decodeFromString<T>(target.readText()) }.getOrNull()
     }
 
-    private inline fun <reified T> writeUnlocked(name: String, value: T) {
-        val target = file(name)
-        val tmp = File(target.parentFile, "$name.tmp")
-        tmp.writeText(json.encodeToString(value))
-        if (!tmp.renameTo(target)) {
-            target.writeText(tmp.readText())
-            tmp.delete()
-        }
+    private inline fun <reified T> File.writeUnlocked(name: String, value: T) {
+        mkdirs()
+        resolve(name).atomicWrite(json.encodeToString(value))
     }
 
     companion object {

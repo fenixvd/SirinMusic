@@ -26,6 +26,7 @@ internal class FavoritesController(
     fun load(refreshRecommendations: Boolean = true): Job = jobs.launch("list") {
         try {
             mutex.withLock {
+                if (outbox?.scoped(store)?.pending()?.any { it.desired != null } == true) return@withLock
                 val reply = repository.list()
                 currentCoroutineContext().ensureActive()
                 if (!current("list")) return@withLock
@@ -103,33 +104,54 @@ internal class FavoritesController(
         persistFavorites()
     }
 
-    suspend fun flushOutbox() {
-        val pending = outbox?.pending().orEmpty()
-        if (pending.isEmpty() || !online()) return
-        val remaining = mutableListOf<LibraryMutation>()
-        for (mutation in pending) {
-            try {
-                when (mutation.type) {
-                    "favorite_track" -> repository.toggleTrack(mutation.trackId)
-                    "favorite_artist" -> repository.toggleArtist(mutation.artist)
-                    "favorite_album" -> repository.toggleAlbum(mutation.artist, mutation.album)
-                    else -> remaining += mutation
-                }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { remaining += mutation }
+    suspend fun flushOutbox(target: FavoritesRepository = repository) {
+        val queue = outbox?.scoped(store) ?: return
+        mutex.withLock {
+            val pending = queue.pending().filter { it.desired != null }
+            if (pending.isEmpty() || !online()) return
+            // Ответ на toggle мог потеряться уже после записи на сервере.
+            val remote = try { target.list() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { return }
+            for (mutation in pending) {
+                try {
+                    val present = when (mutation.type) {
+                        "favorite_track" -> remote.tracks.any { it.asTrack().key == mutation.trackId }
+                        "favorite_artist" -> remote.artists.any { it.artist == mutation.artist }
+                        "favorite_album" -> remote.albums.any { it.artist == mutation.artist && it.album == mutation.album }
+                        else -> continue
+                    }
+                    if (present != mutation.desired) {
+                        val result = when (mutation.type) {
+                            "favorite_track" -> target.toggleTrack(mutation.trackId)
+                            "favorite_artist" -> target.toggleArtist(mutation.artist)
+                            else -> target.toggleAlbum(mutation.artist, mutation.album)
+                        }
+                        if (result.favorited != mutation.desired) continue
+                    }
+                    queue.acknowledge(mutation)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { return }
+            }
         }
-        outbox?.replace(remaining)
-        if (remaining.none { it.type.startsWith("favorite_") }) load(refreshRecommendations = false)
+        load(refreshRecommendations = false)
+    }
+
+    private fun desired(mutation: LibraryMutation): Boolean = when (mutation.type) {
+        "favorite_track" -> mutation.trackId !in _state.value.trackIds
+        "favorite_artist" -> _state.value.artists.none { it.artist == mutation.artist }
+        else -> _state.value.albums.none { it.artist == mutation.artist && it.album == mutation.album }
     }
 
     private suspend fun toggleOrQueue(mutation: LibraryMutation, write: suspend () -> Boolean): Boolean? {
+        val queue = outbox?.scoped(store)
         return try {
-            if (!online()) throw IOException("offline")
+            if (!online() || queue?.pending()?.any { it.desired != null } == true) throw IOException("offline")
             write()
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            if (e is IOException || !online()) {
-                outbox?.enqueue(mutation)
+            if (e.isConnectionFailure()) {
+                queue?.enqueue(mutation.copy(desired = desired(mutation))) ?: throw e
                 null
             } else throw e
         }

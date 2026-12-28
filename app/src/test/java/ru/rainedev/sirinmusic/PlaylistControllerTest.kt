@@ -4,12 +4,105 @@ import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
 import ru.rainedev.sirinmusic.data.LocalLibraryStore
+import ru.rainedev.sirinmusic.data.LibraryOutbox
+import ru.rainedev.sirinmusic.data.LibraryMutation
+import ru.rainedev.sirinmusic.data.playlistOnDevice
 import ru.rainedev.sirinmusic.data.Playlist
 import ru.rainedev.sirinmusic.data.PlaylistItem
 import ru.rainedev.sirinmusic.data.PlaylistRepository
 import java.io.File
 
 class PlaylistControllerTest : LocalizedTest() {
+    @Test fun rejectedDeleteIsNotRetriedAfterReconnect() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("sirin-playlist").toFile()
+        try {
+            val outbox = LibraryOutbox(File(root, "pending.json"))
+            val repo = Repository()
+            repo.beforeWrite = { throw ru.rainedev.sirinmusic.data.ApiException(403, "Forbidden") }
+            val messages = mutableListOf<String>()
+            val controller = PlaylistController(this, repo, outbox = outbox, onMessage = messages::add)
+            controller.delete(1)!!.join()
+            assertEquals(listOf("Forbidden"), messages)
+            assertNull(controller.state.value.deletedId)
+            assertTrue(outbox.pending().isEmpty())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun switchingProfilesDoesNotReplayAnotherUsersEdits() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("sirin-review").toFile()
+        try {
+            val store = LocalLibraryStore(root)
+            val outbox = LibraryOutbox(File(root, "outbox.json"))
+            store.bind("A")
+            val p = Playlist(id = 1, tracks = listOf(PlaylistItem("X", 1), PlaylistItem("Y", 2)))
+            val controller = PlaylistController(this, Repository(), store, outbox, { false }) { fail(it) }
+            controller.reorder(p, 1, 0)!!.join()
+            controller.reset()
+            store.bind("B")
+            val other = Repository()
+            PlaylistController(this, other, store, outbox, { true }) { fail(it) }.flushOutbox()
+            assertEquals(emptyList<String>(), other.reordered)
+            store.bind("A")
+            val original = Repository()
+            coroutineScope {
+                PlaylistController(this, original, store, outbox, { true }) { fail(it) }.flushOutbox()
+            }
+            assertEquals(listOf("Y", "X"), original.reordered)
+            assertTrue(outbox.scoped(store).pending().isEmpty())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun lateDetailCannotOverwriteSavedReorder() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("sirin-review").toFile()
+        try {
+            val store = LocalLibraryStore(root)
+            store.bind("A")
+            val repo = Repository()
+            val p = Playlist(id = 1, tracks = listOf(PlaylistItem("X", 1), PlaylistItem("Y", 2)))
+            val started = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            repo.get = { started.complete(Unit); finish.await(); p }
+            val controller = PlaylistController(this, repo, store, online = { false }) { fail(it) }
+            val loading = controller.open(1)
+            started.await()
+            controller.reorder(p, 1, 0)!!.join()
+            finish.complete(Unit)
+            loading.join()
+            assertEquals(controller.state.value.playlist?.tracks, store.playlist(1)?.tracks)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun offlineReorderPreservesHiddenItemsInStorageAndSync() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("sirin-review").toFile()
+        try {
+            val store = LocalLibraryStore(root)
+            store.bind("A")
+            val outbox = LibraryOutbox(File(root, "outbox.json"))
+            val p = Playlist(id = 1, tracks = listOf(PlaylistItem("A", 1), PlaylistItem("B", 2), PlaylistItem("C", 3)))
+            store.savePlaylist(p)
+            val controller = PlaylistController(this, Repository(), store, outbox, { false }) { fail(it) }
+            val visible = playlistOnDevice(p, setOf(1L, 3L), true)
+            controller.reorder(visible, 1, 0)!!.join()
+            val saved = store.playlist(1)!!.tracks.map { it.itemId }
+            val sent = outbox.scoped(store).pending().single().itemIds
+            assertEquals(listOf("C", "B", "A"), saved)
+            assertEquals(saved, sent)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun flushPreservesChangesQueuedDuringNetworkCall() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("sirin-review").toFile()
+        try {
+            val outbox = LibraryOutbox(File(root, "outbox.json"))
+            val repo = Repository()
+            val controller = PlaylistController(this, repo, outbox = outbox) { fail(it) }
+            outbox.enqueue(LibraryMutation("playlist_add", playlistId = 1, trackId = 5))
+            repo.beforeWrite = { outbox.enqueue(LibraryMutation("favorite_track", trackId = 7)) }
+            controller.flushOutbox()
+            assertEquals(listOf(7L), outbox.pending().map { it.trackId })
+        } finally { root.deleteRecursively() }
+    }
+
     private class Repository : PlaylistRepository {
         var rows = listOf(Playlist(id = 1, name = "Original"))
         var list: suspend () -> List<Playlist> = { rows }

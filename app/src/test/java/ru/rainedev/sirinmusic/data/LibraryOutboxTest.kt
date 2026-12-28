@@ -14,7 +14,7 @@ class LibraryOutboxTest {
         outbox.enqueue(LibraryMutation("favorite_track", trackId = 4))
         outbox.enqueue(LibraryMutation("playlist_add", playlistId = 2, trackId = 4))
         assertEquals(listOf("favorite_track", "playlist_add"), outbox.pending().map { it.type })
-        outbox.replace(outbox.pending().drop(1))
+        outbox.acknowledge(outbox.pending().first())
         assertEquals("playlist_add", outbox.pending().single().type)
     }
 }

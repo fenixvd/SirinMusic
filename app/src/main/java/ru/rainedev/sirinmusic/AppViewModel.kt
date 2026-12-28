@@ -51,7 +51,7 @@ class AppViewModel(
         playback.stop(connection)
         settings.setConnection(draft.baseUrl, draft.token, authDisabled = anonymous)
         connection = settings.snapshot()
-        viewModelScope.launch { store.bind(LocalLibraryStore.connectionKey(connection.baseUrl, connection.token)) }
+        bindConnection()
         _state.value = AppState(loggedIn = true, serverTracks = health.tracks, serverVersion = health.version)
         refreshAll()
     }
@@ -95,6 +95,7 @@ class AppViewModel(
     val savedToken get() = settings.token
 
     init {
+        bindConnection()
         viewModelScope.launch { favorites.state.collect { snapshot -> _state.update { it.copy(favoritesState = snapshot) } } }
         viewModelScope.launch { profile.state.collect { snapshot -> _state.update { it.copy(profileState = snapshot) } } }
         viewModelScope.launch {
@@ -116,21 +117,38 @@ class AppViewModel(
                 _state.update { it.copy(offline = settings.isConfigured && !online) }
                 refreshCachedTracks()
                 if (online && settings.isConfigured) {
-                    favorites.flushOutbox()
-                    playlists.flushOutbox()
-                    playback.flushOutbox()
+                    syncPending()
                     refreshContent(force = true)
                 }
             }
         }
         if (settings.isConfigured) {
-            viewModelScope.launch { hydrateFromStore() }
+            task("hydrate") { hydrateFromStore() }
             refreshAll()
         }
     }
 
+    private fun bindConnection() {
+        store.bind(LocalLibraryStore.connectionKey(connection.baseUrl, connection.token))
+    }
+
+    private fun syncPending() {
+        val bound = connection
+        if (!network.isOnline() || !settings.isConfigured || bound != settings.snapshot()) return
+        jobs.launchIfIdle("outbox") {
+            val client = MusikApi(bound)
+            try {
+                favorites.flushOutbox(MusikFavoritesRepository(client))
+                currentCoroutineContext().ensureActive()
+                playlists.flushOutbox(MusikPlaylistRepository(client))
+                currentCoroutineContext().ensureActive()
+                playback.flushOutbox(client)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { showMessage(e.userMessage()) }
+        }
+    }
+
     private suspend fun hydrateFromStore() {
-        store.bind(LocalLibraryStore.connectionKey(settings.baseUrl, settings.token))
         store.catalog()?.let { cached ->
             catalogTrackCount = cached.serverTracks
             _state.update { it.copy(tracks = cached.tracks, artists = cached.artists, albums = cached.albums,
@@ -165,6 +183,8 @@ class AppViewModel(
     }
 
     private fun resetContentTasks() {
+        cacheScan?.cancel()
+        artworkPrefetch?.cancel()
         jobs.cancelAll()
         playlists.reset()
         favorites.reset()
@@ -179,6 +199,7 @@ class AppViewModel(
 
     fun onForeground() {
         syncConnection()
+        syncPending()
         playback.startDeviceControl()
         refreshPausedPlayback()
         refreshContent(force = false)
@@ -190,9 +211,10 @@ class AppViewModel(
         if (connection == current) return
         playback.stopDeviceControl()
         cancelTasks(); playback.stop(connection); connection = current
+        bindConnection()
         _state.value = AppState(loggedIn = settings.isConfigured)
         if (settings.isConfigured) {
-            viewModelScope.launch { hydrateFromStore() }
+            task("hydrate") { hydrateFromStore() }
             refreshAll()
         }
     }
@@ -204,17 +226,20 @@ class AppViewModel(
     fun cancelAccountLogin() = login.cancel()
 
     fun logout(forgetUrl: Boolean = true) {
+        val previous = store.profileDir
         playback.stopDeviceControl()
         cancelTasks(); playback.stop(connection)
         if (forgetUrl) settings.clear() else settings.token = ""
         connection = settings.snapshot()
-        viewModelScope.launch { store.clear(); libraryOutbox.clear() }
+        bindConnection()
+        viewModelScope.launch { store.clear(previous) }
         _state.value = AppState()
     }
 
     fun dismissMessage() { _state.update { it.copy(message = null) } }
     fun showMessage(text: String) { _state.update { it.copy(message = text) } }
     fun refreshAll() {
+        syncPending()
         playback.startDeviceControl()
         playback.restoreIfIdle()
         refreshContent()
@@ -344,7 +369,7 @@ class AppViewModel(
         val next = ru.rainedev.sirinmusic.ui.moveItem(p.tracks, from, to)
             .filter { it.trackId > 0 && !it.unresolved }
             .map { it.asTrack() }
-        syncPlayingQueue(next)
+        syncPlayingQueue(playlistCacheKey(p.id), next)
     }
 
     fun openMix(kind: String) = task("mix-detail") {
@@ -360,9 +385,7 @@ class AppViewModel(
             val tracks = when {
                 playlist != null && playlist.tracks.isNotEmpty() -> playlist.tracks.map { it.asTrack() }
                 else -> store.collection(mixCacheKey(kind))?.tracks?.takeIf { it.isNotEmpty() } ?: mixTracks(kind, mix)
-            }.filter { it.ready && it.key > 0 }.let { rows ->
-                if (_state.value.offline) rows.filter { it.key in _state.value.cachedTrackIds } else rows
-            }
+            }.filter { it.ready && it.key > 0 }
             if (_state.value.mixDetail.kind == kind) {
                 _state.update { it.copy(mixDetail = it.mixDetail.copy(playlist = playlist, tracks = tracks, loading = false,
                     title = playlist?.name?.ifBlank { null } ?: it.mixDetail.title)) }
@@ -385,35 +408,35 @@ class AppViewModel(
     fun playMixTrack(index: Int) {
         val detail = _state.value.mixDetail
         val kind = detail.kind ?: return
-        val playable = detail.tracks.filter { it.ready && it.key > 0 }
+        val playable = mixTracksOnDevice(detail.tracks, state.value.cachedTrackIds, state.value.offline)
         val start = playable.getOrNull(index) ?: return
-        val startIndex = playable.indexOf(start).coerceAtLeast(0)
-        if (detail.reordered) playback.playTracks(playable, startIndex, detail.title.ifBlank { kind })
-        else playback.playMix(kind, startIndex)
+        if (detail.reordered || state.value.offline) playback.playTracks(playable, index, detail.title.ifBlank { kind }, mixCacheKey(kind))
+        else playback.playMix(kind, index, start.key)
     }
 
     fun reorderMixTrack(from: Int, to: Int) {
         val detail = _state.value.mixDetail
-        val next = ru.rainedev.sirinmusic.ui.moveItem(detail.tracks, from, to)
+        val snapshot = state.value
+        val visible = mixTracksOnDevice(detail.tracks, snapshot.cachedTrackIds, snapshot.offline)
+        val moved = ru.rainedev.sirinmusic.ui.moveItem(visible, from, to).iterator()
+        val next = detail.tracks.map {
+            if (it.ready && it.key > 0 && (!snapshot.offline || it.key in snapshot.cachedTrackIds)) moved.next() else it
+        }
         if (next == detail.tracks) return
         _state.update { it.copy(mixDetail = detail.copy(tracks = next, reordered = true)) }
         val kind = detail.kind ?: return
-        viewModelScope.launch {
+        task("save-mix-$kind") {
             store.collection(mixCacheKey(kind))?.let { store.saveCollection(it.copy(tracks = next)) }
         }
-        detail.playlist?.let { playlist ->
-            if (from in playlist.tracks.indices && to in playlist.tracks.indices) playlists.reorder(playlist, from, to)
-        }
-        syncPlayingQueue(next)
+        syncPlayingQueue(mixCacheKey(kind), next)
     }
 
-    private fun syncPlayingQueue(tracks: List<Track>) {
+    private fun syncPlayingQueue(source: String, tracks: List<Track>) {
         val player = playback.ui.value
-        val current = player.current?.key ?: return
-        if (!player.fixed || tracks.none { it.key == current }) return
-        val playing = player.queue.map { it.key }.toSet()
+        if (!player.fixed || player.sourceKey != source) return
+        val playing = player.queue.groupingBy { it.key }.eachCount()
         val next = tracks.filter { it.key in playing }
-        if (next.map { it.key }.toSet() == playing) playback.replaceQueue(next)
+        if (next.groupingBy { it.key }.eachCount() == playing) playback.replaceQueue(next)
     }
 
     fun reorderPlayingQueue(from: Int, to: Int) {
@@ -422,7 +445,8 @@ class AppViewModel(
         val playlist = _state.value.playlist
         val mix = _state.value.mixDetail
         playback.reorderQueue(from, to)
-        if (playlist != null) {
+        val source = playback.ui.value.sourceKey
+        if (playlist != null && playlist.editable && source == playlistCacheKey(playlist.id)) {
             val playable = playlist.tracks.filter { it.trackId > 0 && !it.unresolved }
             if (playable.map { it.trackId } == queue.map { it.key }) {
                 val fromItem = playlist.tracks.indexOfFirst { it.itemId == playable.getOrNull(from)?.itemId }
@@ -430,16 +454,13 @@ class AppViewModel(
                 if (fromItem >= 0 && toItem >= 0) playlists.reorder(playlist, fromItem, toItem)
             }
         }
-        if (mix.kind != null && mix.tracks.map { it.key } == queue.map { it.key }) {
+        if (mix.kind != null && source == mixCacheKey(mix.kind) && mix.tracks.map { it.key } == queue.map { it.key }) {
             val next = ru.rainedev.sirinmusic.ui.moveItem(mix.tracks, from, to)
             _state.update { it.copy(mixDetail = mix.copy(tracks = next, reordered = true)) }
             mix.kind.let { kind ->
-                viewModelScope.launch {
+                task("save-mix-$kind") {
                     store.collection(mixCacheKey(kind))?.let { store.saveCollection(it.copy(tracks = next)) }
                 }
-            }
-            mix.playlist?.let { playing ->
-                if (from in playing.tracks.indices && to in playing.tracks.indices) playlists.reorder(playing, from, to)
             }
         }
     }
@@ -481,25 +502,25 @@ class AppViewModel(
             _state.update { it.copy(message = strings(R.string.playlist_cache_failed)) }
             return@task
         }
-        store.saveCollection(CachedCollection(key, title, tracks))
-        _state.update { it.copy(playlistCache = CollectionCacheProgress(key, 0, tracks.size),
-            cachedCollections = it.cachedCollections + key) }
+        _state.update { it.copy(playlistCache = CollectionCacheProgress(key, 0, tracks.size)) }
         val upstream = AuthenticatedDataSourceFactory(api)
         val keep = tracks.map { api.url(it.streamPath) }.toSet()
-        audioCache.pin(keep)
         try {
-            tracks.forEachIndexed { index, track ->
-                currentCoroutineContext().ensureActive()
-                audioCache.download(api.url(track.streamPath), upstream)
-                listOf(96, 640).forEach { width ->
-                    val path = track.artworkPath
-                    networkArtworkUrl(path, width)?.let { url ->
-                        runCatching { artworkCache.ensure(api.client, url, path, width) }
+            audioCache.saveCollection(keep) {
+                tracks.forEachIndexed { index, track ->
+                    currentCoroutineContext().ensureActive()
+                    audioCache.download(api.url(track.streamPath), upstream)
+                    listOf(96, 640).forEach { width ->
+                        val path = track.artworkPath
+                        networkArtworkUrl(path, width)?.let { url ->
+                            runCatching { artworkCache.ensure(api.client, url, path, width) }
+                        }
                     }
+                    _state.update { it.copy(playlistCache = CollectionCacheProgress(key, index + 1, tracks.size),
+                        cachedTrackIds = it.cachedTrackIds + track.key) }
                 }
-                _state.update { it.copy(playlistCache = CollectionCacheProgress(key, index + 1, tracks.size)) }
-                refreshCachedTracks()
             }
+            store.saveCollection(CachedCollection(key, title, tracks))
             val limit = settings.cache.value.limitBytes
             if (limit > 0) audioCache.trimTo(limit, keep)
             refreshCachedTracks()
@@ -525,16 +546,7 @@ class AppViewModel(
                 val catalog = _state.value.tracks.associateBy { it.key }
                 api.later().tracks.map { catalog[it.trackId] ?: it.asTrack() }
             }
-            else -> preservePlayback { tracksFromRadio(api.playMix(kind)) }
-        }
-    }
-
-    private suspend fun <T> preservePlayback(block: suspend () -> T): T {
-        val previous = runCatching { api.playbackState().state }.getOrNull()
-        return try { block() } finally {
-            if (previous != null && previous.sessionId.isNotBlank()) {
-                runCatching { api.savePlaybackState(previous.copy(playing = false), claim = true) }
-            }
+            else -> tracksFromRadio(api.playMix(kind))
         }
     }
 

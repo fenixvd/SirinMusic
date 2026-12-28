@@ -2,7 +2,6 @@ package ru.rainedev.sirinmusic.data
 
 import android.content.Context
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -28,15 +27,8 @@ fun isCachedArtworkPath(path: String): Boolean {
 }
 
 /** Обложки рядом с аудиокешем: Coil в cacheDir система может стереть, а сервер без сети недоступен. */
-class ArtworkCache(private val dir: File) {
-    constructor(context: Context) : this(File(context.filesDir, "artwork_cache"))
-
-    private val known = ConcurrentHashMap.newKeySet<String>()
-
-    init {
-        dir.mkdirs()
-        dir.listFiles()?.forEach { if (it.isFile && it.length() > 0L) known.add(it.name) }
-    }
+class ArtworkCache(private val dir: File, private val profile: () -> String = { "default" }) {
+    constructor(context: Context, profile: () -> String) : this(File(context.filesDir, "artwork_cache"), profile)
 
     fun localUrl(path: String?, width: Int, allowFallback: Boolean = true): String? {
         val file = localFile(path, width, allowFallback) ?: return null
@@ -55,25 +47,29 @@ class ArtworkCache(private val dir: File) {
 
     fun has(path: String, width: Int): Boolean = localFile(path, width, allowFallback = false) != null
 
-    fun store(path: String, width: Int, bytes: ByteArray) {
+    fun store(path: String, width: Int, bytes: ByteArray, owner: String = profile()) {
         if (bytes.isEmpty() || !isCachedArtworkPath(path)) return
-        val target = file(path, width)
-        val tmp = File(dir, "${target.name}.tmp")
-        tmp.writeBytes(bytes)
-        if (!tmp.renameTo(target)) {
-            target.writeBytes(bytes)
-            tmp.delete()
+        val target = file(path, width, owner)
+        try {
+            dir.mkdirs()
+            val tmp = File.createTempFile("cover-", ".tmp", dir)
+            try {
+                tmp.writeBytes(bytes)
+                tmp.renameTo(target)
+            } finally { tmp.delete() }
+        } catch (_: java.io.IOException) {
+            // Недоступный диск не должен ломать ответ OkHttp.
         }
-        known.add(target.name)
     }
 
     suspend fun ensure(client: OkHttpClient, url: String, path: String, width: Int) = withContext(Dispatchers.IO) {
         if (has(path, width)) return@withContext
-        val request = Request.Builder().url(url).build()
+        val request = Request.Builder().url(url).tag(ArtworkCache::class.java, this@ArtworkCache).build()
+        val owner = profile()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@use
-            val bytes = response.body.bytes()
-            store(path, width, bytes)
+            val bytes = response.peekBody(MAX_ART_BYTES + 1).bytes()
+            if (bytes.size <= MAX_ART_BYTES) store(path, width, bytes, owner)
         }
     }
 
@@ -83,8 +79,11 @@ class ArtworkCache(private val dir: File) {
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         dir.listFiles()?.forEach { it.delete() }
-        known.clear()
+        Unit
     }
 
-    private fun file(path: String, width: Int) = File(dir, artworkCacheFileName(path, width))
+    private fun file(path: String, width: Int, owner: String = profile()) =
+        File(dir, "${owner}_${artworkCacheFileName(path, width)}")
+
+    companion object { const val MAX_ART_BYTES = 4L * 1024 * 1024 }
 }

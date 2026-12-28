@@ -5,6 +5,8 @@ import ru.rainedev.sirinmusic.data.Track
 data class PlayerUi(
     val current: Track? = null,
     val queue: List<Track> = emptyList(),
+    val queueIndex: Int = -1,
+    val sourceKey: String? = null,
     val sessionId: String? = null,
     val contextIds: List<String> = emptyList(),
     val maturity: String? = null,

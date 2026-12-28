@@ -41,8 +41,9 @@ internal class PlaylistController(
         try {
             val playlists = repository.list()
             currentCoroutineContext().ensureActive()
-            store?.savePlaylists(playlists)
             if (current("list") && revision == listRevision) {
+                store?.savePlaylists(playlists)
+                if (!current("list") || revision != listRevision) return@launch
                 _state.update { it.copy(playlists = playlists) }
                 if (online()) prefetchDetails(playlists)
             }
@@ -67,14 +68,15 @@ internal class PlaylistController(
             try {
                 val playlist = repository.get(id)
                 currentCoroutineContext().ensureActive()
-                store?.savePlaylist(playlist)
                 if (current("detail") && _state.value.selectedId == id && revisions[id] == revision) {
+                    store?.savePlaylist(playlist)
+                    if (!current("detail") || revisions[id] != revision) return@launch
                     _state.update { it.copy(playlist = playlist) }
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 val cached = store?.playlist(id)
-                if (cached != null && current("detail") && _state.value.selectedId == id) _state.update { it.copy(playlist = cached) }
+                if (cached != null && current("detail") && _state.value.selectedId == id && revisions[id] == revision) _state.update { it.copy(playlist = cached) }
                 else if (current("detail") && _state.value.playlist == null) onMessage(message(e))
             }
             finally { if (current("detail")) _state.update { it.copy(detailLoading = false) } }
@@ -173,16 +175,22 @@ internal class PlaylistController(
     fun reorder(playlist: Playlist, from: Int, to: Int): Job? {
         if (from == to || from !in playlist.tracks.indices || to !in playlist.tracks.indices) return null
         return mutate {
-            val ids = playlist.tracks.map { it.itemId }.toMutableList()
-            ids.add(to, ids.removeAt(from))
+            val full = _state.value.playlist?.takeIf { it.id == playlist.id }
+                ?: store?.playlist(playlist.id) ?: playlist
+            val visible = playlist.tracks.map { it.itemId }.toSet()
+            val moved = ru.rainedev.sirinmusic.ui.moveItem(playlist.tracks, from, to).iterator()
+            if (visible.size != playlist.tracks.size || full.tracks.count { it.itemId in visible } != visible.size) return@mutate
+            // Скрытые офлайн строки остаются на своих местах.
+            val ordered = full.tracks.map { if (it.itemId in visible) moved.next() else it }
+            val ids = ordered.map { it.itemId }
             val saved = try {
-                if (!online()) error("offline")
+                if (!online()) throw IOException("offline")
                 repository.reorder(playlist.id, ids)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (e is IOException || !online() || e.message == "offline") {
-                    outbox?.enqueue(LibraryMutation("playlist_reorder", playlistId = playlist.id, itemIds = ids))
-                    playlist.copy(tracks = ids.map { itemId -> playlist.tracks.first { it.itemId == itemId } })
+                if (e.isConnectionFailure()) {
+                    outbox?.scoped(store)?.enqueue(LibraryMutation("playlist_reorder", playlistId = playlist.id, itemIds = ids))
+                    full.copy(tracks = ordered)
                 } else throw e
             }
             currentCoroutineContext().ensureActive()
@@ -202,28 +210,36 @@ internal class PlaylistController(
             for (playlist in playlists) {
                 currentCoroutineContext().ensureActive()
                 if (!online()) return@launch
-                runCatching { store?.savePlaylist(repository.get(playlist.id)) }
+                val revision = revisions[playlist.id]
+                try {
+                    val detail = repository.get(playlist.id)
+                    if (current("details") && revision == revisions[playlist.id]) store?.savePlaylist(detail)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* Сохраняем предыдущий снимок. */ }
             }
         }
     }
 
-    suspend fun flushOutbox() {
-        val pending = outbox?.pending().orEmpty()
+    suspend fun flushOutbox(target: PlaylistRepository = repository) {
+        val queue = outbox?.scoped(store) ?: return
+        val pending = queue.pending().filter { it.type.startsWith("playlist_") }
         if (pending.isEmpty() || !online()) return
-        val remaining = pending.filterNot { it.type.startsWith("playlist_") }.toMutableList()
-        for (mutation in pending.filter { it.type.startsWith("playlist_") }) {
+        val blocked = mutableSetOf<Long>()
+        for (mutation in pending) {
+            if (mutation.playlistId in blocked) continue
             try {
                 when (mutation.type) {
-                    "playlist_delete" -> repository.delete(mutation.playlistId)
-                    "playlist_add" -> repository.add(mutation.playlistId, mutation.trackId)
-                    "playlist_remove" -> repository.remove(mutation.playlistId, mutation.itemId)
-                    "playlist_reorder" -> repository.reorder(mutation.playlistId, mutation.itemIds)
+                    "playlist_delete" -> target.delete(mutation.playlistId)
+                    "playlist_add" -> target.add(mutation.playlistId, mutation.trackId)
+                    "playlist_remove" -> target.remove(mutation.playlistId, mutation.itemId)
+                    "playlist_reorder" -> target.reorder(mutation.playlistId, mutation.itemIds)
+                    else -> continue
                 }
+                queue.acknowledge(mutation)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { remaining += mutation }
+            catch (_: Exception) { blocked += mutation.playlistId }
         }
-        outbox?.replace(remaining)
-        if (remaining.none { it.type.startsWith("playlist_") }) load()
+        if (blocked.isEmpty()) load()
     }
 
     private suspend fun writeOrQueue(mutation: LibraryMutation, write: suspend () -> Unit) {
@@ -232,7 +248,7 @@ internal class PlaylistController(
             write()
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            if (e is IOException || !online()) outbox?.enqueue(mutation) ?: throw e
+            if (e.isConnectionFailure()) outbox?.scoped(store)?.enqueue(mutation) ?: throw e
             else throw e
         }
     }

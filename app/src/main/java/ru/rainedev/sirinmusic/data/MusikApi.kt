@@ -51,7 +51,8 @@ class MusikApi(
             if (sameServer && response.code == 401) {
                 if (isCurrentConnection(connection)) _unauthorized.tryEmit(connection)
             }
-            if (sameServer && response.isSuccessful) storeArtwork(authorized, response)
+            if (sameServer && response.isSuccessful && request.tag(ArtworkCache::class.java) == null)
+                storeArtwork(authorized, response, connection)
             response
         })
         .build()
@@ -169,8 +170,8 @@ class MusikApi(
     fun compatibleStreamUrl(track: Track): String = url(track.streamPath).toHttpUrlOrNull()!!
         .newBuilder().setQueryParameter("q", "mp3").build().toString()
 
-    suspend fun playMix(kind: String, index: Int = 0): RadioStart =
-        post("/api/mixes/$kind/play", """{"start_index":$index}""")
+    suspend fun playMix(kind: String, index: Int = 0, trackId: Long? = null): RadioStart =
+        post("/api/mixes/$kind/play", """{"start_index":$index${trackId?.let { ",\"start_track_id\":$it" } ?: ""}}""")
 
     suspend fun playTracks(ids: List<Long>, index: Int, name: String): RadioStart =
         post("/api/play", """{"track_ids":[${ids.joinToString(",")}],"start_index":$index,"name":${quote(name)}}""")
@@ -319,13 +320,15 @@ class MusikApi(
         return post("/api/events", body)
     }
 
-    private fun storeArtwork(request: Request, response: okhttp3.Response) {
+    private fun storeArtwork(request: Request, response: okhttp3.Response, connection: ServerConnection) {
         val cache = artworkCache ?: return
         val path = request.url.encodedPath
         if (!isCachedArtworkPath(path)) return
         val width = request.url.queryParameter("w")?.toIntOrNull() ?: 640
-        val bytes = runCatching { response.peekBody(4L * 1024 * 1024).bytes() }.getOrNull() ?: return
-        cache.store(path, width, bytes)
+        val bytes = runCatching { response.peekBody(ArtworkCache.MAX_ART_BYTES + 1).bytes() }.getOrNull() ?: return
+        if (bytes.size <= ArtworkCache.MAX_ART_BYTES) {
+            cache.store(path, width, bytes, LocalLibraryStore.connectionKey(connection.baseUrl, connection.token))
+        }
     }
 
     private fun fmt(v: Double): String = if (v.isFinite()) "%.3f".format(java.util.Locale.US, v) else "0"
