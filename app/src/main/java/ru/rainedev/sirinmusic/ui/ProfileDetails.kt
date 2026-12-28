@@ -65,10 +65,10 @@ internal fun ProfileDetails(
             val saving = "explore" in state.busy
             Text(strings(R.string.profile_details_4, percent(lower.toDouble())))
             Slider(value = lower, onValueChange = { lower = it; if (upper < it) upper = it; edited = true },
-                valueRange = 0f..0.6f, steps = 11, enabled = !saving)
+                valueRange = 0f..1f, steps = 19, enabled = !saving)
             Text(strings(R.string.profile_details_5, percent(upper.toDouble())))
             Slider(value = upper, onValueChange = { upper = it; if (lower > it) lower = it; edited = true },
-                valueRange = 0.1f..0.8f, steps = 13, enabled = !saving)
+                valueRange = 0f..1f, steps = 19, enabled = !saving)
             Text(strings(R.string.profile_details_6, percent(lower.toDouble()), percent(upper.toDouble())))
             Button(onClick = { onExplore(lower.toDouble(), upper.toDouble()) }, enabled = !saving) {
                 Icon(Icons.Rounded.Save, null); Spacer(Modifier.width(8.dp)); Text(if (saving) strings(R.string.profile_details_7) else strings(R.string.account_activity_58))
@@ -77,7 +77,11 @@ internal fun ProfileDetails(
         if (!profile?.topArtists.isNullOrEmpty()) {
             Text(strings(R.string.profile_details_9), style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                profile.topArtists.forEach { artist -> SuggestionChip(onClick = {}, label = { Text(artist.artist) }) }
+                profile.topArtists.forEach { artist ->
+                    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Text(artist.artist, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                    }
+                }
             }
         }
     }

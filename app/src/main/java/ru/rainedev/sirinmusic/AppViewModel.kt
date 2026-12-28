@@ -47,6 +47,7 @@ class AppViewModel(
     }
     private val login = LoginController(viewModelScope, MusikLoginRepository(), { settings.clientId }) { draft, health, anonymous ->
         resetContentTasks()
+        playback.stopDeviceControl()
         playback.stop(connection)
         settings.setConnection(draft.baseUrl, draft.token, authDisabled = anonymous)
         connection = settings.snapshot()
@@ -178,6 +179,7 @@ class AppViewModel(
 
     fun onForeground() {
         syncConnection()
+        playback.startDeviceControl()
         refreshPausedPlayback()
         refreshContent(force = false)
         refreshCachedTracks()
@@ -186,6 +188,7 @@ class AppViewModel(
     fun syncConnection() {
         val current = settings.snapshot()
         if (connection == current) return
+        playback.stopDeviceControl()
         cancelTasks(); playback.stop(connection); connection = current
         _state.value = AppState(loggedIn = settings.isConfigured)
         if (settings.isConfigured) {
@@ -201,6 +204,7 @@ class AppViewModel(
     fun cancelAccountLogin() = login.cancel()
 
     fun logout(forgetUrl: Boolean = true) {
+        playback.stopDeviceControl()
         cancelTasks(); playback.stop(connection)
         if (forgetUrl) settings.clear() else settings.token = ""
         connection = settings.snapshot()
@@ -210,7 +214,12 @@ class AppViewModel(
 
     fun dismissMessage() { _state.update { it.copy(message = null) } }
     fun showMessage(text: String) { _state.update { it.copy(message = text) } }
-    fun refreshAll() { playback.restoreIfIdle(); refreshContent(); loadProfile() }
+    fun refreshAll() {
+        playback.startDeviceControl()
+        playback.restoreIfIdle()
+        refreshContent()
+        loadProfile()
+    }
 
     /** Refresh the server catalogue without changing the active playback session or queue. */
     fun refreshContent(force: Boolean = true) {

@@ -20,7 +20,7 @@ fun ColorPicker(initial: Int, onApply: (Int) -> Unit) {
     var saturation by rememberSaveable(initial) { mutableFloatStateOf(hsv[1]) }
     var brightness by rememberSaveable(initial) { mutableFloatStateOf(hsv[2]) }
     val chosen = AndroidColor.HSVToColor(floatArrayOf(hue, saturation, brightness))
-    var hex by rememberSaveable { mutableStateOf("%06X".format(initial and 0xFFFFFF)) }
+    var hex by rememberSaveable(initial) { mutableStateOf("%06X".format(initial and 0xFFFFFF)) }
     LaunchedEffect(hue, saturation, brightness) { hex = "%06X".format(chosen and 0xFFFFFF) }
     val parsed = hex.removePrefix("#").takeIf { it.length == 6 }?.takeIf { it.all { ch -> ch in "0123456789abcdefABCDEF" } }?.toLongOrNull(16)
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {

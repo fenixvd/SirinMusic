@@ -56,7 +56,7 @@ fun PlaylistsScreen(state: AppState, artworkUrl: (String?, Int) -> String?, onOp
 }
 
 @Composable
-fun PlaylistDetailScreen(state: AppState, player: PlayerUi, artworkUrl: (String?, Int) -> String?, onPlay: (Long, Int) -> Unit,
+fun PlaylistDetailScreen(state: AppState, player: PlayerUi, artworkUrl: (String?, Int) -> String?, onPlay: (Long, Int, Long?) -> Unit,
     onEdit: (Playlist) -> Unit, onDelete: (Long) -> Unit, onRemove: (Long, String) -> Unit,
     onMove: (Playlist, Int, Int) -> Unit, onReorder: (Playlist, Int, Int) -> Unit, onAdd: () -> Unit, onRetry: () -> Unit, contentPadding: PaddingValues,
     onCache: (Long) -> Unit = {}, onCancelCache: () -> Unit = {}) {
@@ -88,7 +88,7 @@ fun PlaylistDetailScreen(state: AppState, player: PlayerUi, artworkUrl: (String?
                     if (p.description.isNotBlank()) Text(p.description, Modifier.padding(top = 8.dp))
                     Text(trackCount(p.trackCount), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        Button(onClick = { onPlay(p.id, 0) }, enabled = p.tracks.any { it.trackId > 0 && !it.unresolved }) {
+                        Button(onClick = { onPlay(p.id, 0, null) }, enabled = p.tracks.any { it.trackId > 0 && !it.unresolved }) {
                             Icon(Icons.Rounded.PlayArrow, null); Text(strings(R.string.playlists_screen_11))
                         }
                         if (!state.offline) {
@@ -143,7 +143,7 @@ fun PlaylistDetailScreen(state: AppState, player: PlayerUi, artworkUrl: (String?
                         }
                     }) else null,
                     // Server indexes only resolved tracks. Imported unresolved rows cannot shift playback.
-                    onClick = { if (t.ready) onPlay(p.id, p.tracks.take(sourceIndex).count { it.trackId > 0 }) },
+                    onClick = { if (t.ready) onPlay(p.id, p.tracks.take(sourceIndex).count { it.trackId > 0 }, if (p.type == "smart") t.key else null) },
                     onDragStart = { reorder.begin(index, p.tracks.size) },
                     onDrag = { reorder.drag(it, rowHeight) },
                     onDragEnd = { reorder.end()?.let { (from, to) -> onReorder(p, from, to) } },

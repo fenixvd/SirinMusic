@@ -260,7 +260,8 @@ fun NowPlayingScreen(
     }
     val currentTrack = ui.queue.getOrNull(currentIndex) ?: track
     BoxWithConstraints(Modifier.fillMaxSize().padding(contentPadding)) {
-        if (maxWidth >= 840.dp) {
+        val compactHeight = maxHeight < 480.dp
+        if (!compactHeight && maxWidth >= 840.dp) {
             val queueState = rememberLazyListState()
             val pinned = rememberPinnedCurrent(queueState, if (currentIndex >= 0) currentIndex + 2 else -1)
             val scope = rememberCoroutineScope()
@@ -282,7 +283,7 @@ fun NowPlayingScreen(
             }
         } else {
             val listState = rememberLazyListState()
-            val headerCount = 3
+            val headerCount = if (compactHeight) 4 else 3
             val scope = rememberCoroutineScope()
             val density = LocalDensity.current
             val collapseStartPx = with(density) { 220.dp.toPx() }
@@ -299,6 +300,7 @@ fun NowPlayingScreen(
                 Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { hostCoords = it }) {
                     LazyColumn(Modifier.fillMaxSize(), state = listState, horizontalAlignment = Alignment.CenterHorizontally) {
                         item { information() }
+                        if (compactHeight) item { controls() }
                         queueItems(headerCount)()
                     }
                     if (ui.fixed && currentTrack != null && !reorder.dragging) {
@@ -312,7 +314,7 @@ fun NowPlayingScreen(
                         )
                     }
                 }
-                controls()
+                if (!compactHeight) controls()
             }
         }
     }

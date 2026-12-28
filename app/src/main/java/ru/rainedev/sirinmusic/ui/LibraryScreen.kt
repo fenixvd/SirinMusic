@@ -42,25 +42,32 @@ fun LibraryScreen(state: AppState, ratings: Map<Long, String>, ratingPending: Se
     val albums = if (state.offline) albumsOnDevice(sourceTracks) else if (favoritesFilter) state.favoriteAlbumRows else state.albums
     val favoriteIds = remember(state.favorites) { state.favorites.map { it.key }.toSet() }
     val needle = query.trim()
+    var searchPending by remember(needle, tab, tracks, artists, albums) { mutableStateOf(needle.isNotEmpty()) }
     // Только открытая вкладка; быстрый ввод отменяет предыдущий поиск.
     val shownTracks by produceState(initialValue = tracks, tracks, needle, tab) {
+        if (tab == 0 && needle.isNotEmpty()) value = emptyList()
         value = if (tab != 0) emptyList() else if (needle.isEmpty()) tracks else {
             delay(200)
             withContext(Dispatchers.Default) { filterLibrary(tracks, needle, ::trackMatches) }
         }
+        if (tab == 0) searchPending = false
     }
     val shownArtists by produceState(initialValue = artists, artists, needle, tab) {
+        if (tab == 1 && needle.isNotEmpty()) value = emptyList()
         value = if (tab != 1) emptyList() else if (needle.isEmpty()) artists else {
             delay(200)
             withContext(Dispatchers.Default) { filterLibrary(artists, needle) { item, q -> item.artist.contains(q, ignoreCase = true) } }
         }
+        if (tab == 1) searchPending = false
     }
     val shownAlbums by produceState(initialValue = albums, albums, needle, tab) {
+        if (tab == 2 && needle.isNotEmpty()) value = emptyList()
         value = if (tab != 2) emptyList() else if (needle.isEmpty()) albums else {
             delay(200)
             withContext(Dispatchers.Default) { filterLibrary(albums, needle) { item, q ->
                 item.album.contains(q, ignoreCase = true) || item.artist.contains(q, ignoreCase = true) } }
         }
+        if (tab == 2) searchPending = false
     }
     PullToRefreshBox(isRefreshing = state.libraryLoading, onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
@@ -78,7 +85,8 @@ fun LibraryScreen(state: AppState, ratings: Map<Long, String>, ratingPending: Se
         if (state.libraryLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyVerticalGrid(columns = GridCells.Adaptive(360.dp), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding())) {
             val empty = when(tab) { 0 -> shownTracks.isEmpty(); 1 -> shownArtists.isEmpty(); else -> shownAlbums.isEmpty() }
-            if (empty && !state.libraryLoading) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (searchPending) item(span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (empty && !state.libraryLoading && !searchPending) item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyState(
                     when {
                         state.offline -> strings(R.string.offline_library_empty)

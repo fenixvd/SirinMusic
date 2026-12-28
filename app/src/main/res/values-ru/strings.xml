@@ -381,6 +381,7 @@
     <string name="radio_source_refill">Добор очереди</string>
     <string name="radio_source_manual">Ты выбрал</string>
     <string name="radio_source_back">Назад</string>
+    <string name="radio_explanation_sequence">Подобрано с учётом очереди</string>
     <string name="playlists_screen_1">Создать</string>
     <string name="playlists_screen_2">Обновить плейлисты</string>
     <string name="playlists_screen_3">Плейлистов пока нет</string>

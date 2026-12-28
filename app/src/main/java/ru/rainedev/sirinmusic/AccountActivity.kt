@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -189,7 +190,13 @@ private fun AccountScreen(app: SirinApp, api: AccountApi?, onBack: () -> Unit) {
         }
     }
     confirmation?.let { (text, operation) -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(strings(R.string.account_activity_69)) }, text = { Text(text) }, confirmButton = { TextButton(onClick = { confirmation = null; action { operation() } }) { Text(strings(R.string.account_activity_70)) } }, dismissButton = { TextButton(onClick = { confirmation = null }) { Text(strings(R.string.account_activity_71)) } }) }
-    qr?.let { bitmap -> AlertDialog(onDismissRequest = { qr = null }, title = { Text(strings(R.string.account_activity_72)) }, text = { Column { Text(phoneUrl); Image(bitmap.asImageBitmap(), strings(R.string.account_activity_73), Modifier.fillMaxWidth().aspectRatio(1f)); Text(strings(R.string.account_activity_74)) } }, confirmButton = { TextButton(onClick = { qr = null }) { Text(strings(R.string.account_activity_75)) } }) }
+    qr?.let { bitmap -> AlertDialog(onDismissRequest = { qr = null }, title = { Text(strings(R.string.account_activity_72)) }, text = {
+        Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(phoneUrl)
+            Image(bitmap.asImageBitmap(), strings(R.string.account_activity_73), Modifier.sizeIn(maxWidth = 220.dp, maxHeight = 220.dp).fillMaxWidth().aspectRatio(1f))
+            Text(strings(R.string.account_activity_74))
+        }
+    }, confirmButton = { TextButton(onClick = { qr = null }) { Text(strings(R.string.account_activity_75)) } }) }
 }
 
 private fun accountDate(value: String): String = runCatching {

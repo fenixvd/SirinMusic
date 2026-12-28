@@ -30,6 +30,7 @@ fun LyricsScreen(api: MusikApi, player: PlayerUi, onSeek: (Double) -> Unit, cont
     var follow by rememberSaveable { mutableStateOf(true) }
     val list = rememberLazyListState()
     val dragged by list.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(id, connectionKey) { list.scrollToItem(0) }
     LaunchedEffect(dragged) { if (dragged) follow = false }
     LaunchedEffect(api, connectionKey, id, retry) {
         if (id == null) return@LaunchedEffect

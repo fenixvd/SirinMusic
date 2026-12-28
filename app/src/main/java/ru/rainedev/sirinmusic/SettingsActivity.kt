@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import ru.rainedev.sirinmusic.data.*
@@ -59,25 +60,39 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
     var url by rememberSaveable { mutableStateOf(app.settings.baseUrl) }
     // Secret stays out of savedInstanceState and screenshots until explicitly revealed.
     var token by remember { mutableStateOf(app.settings.token) }
+    var connectionSnapshot by remember { mutableStateOf(app.settings.snapshot()) }
     var reveal by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    LifecycleResumeEffect(app.settings) {
+        val current = app.settings.snapshot()
+        if (current != connectionSnapshot) {
+            connectionSnapshot = current
+            url = current.baseUrl
+            token = current.token
+            error = null
+            reveal = false
+        }
+        onPauseOrDispose { }
+    }
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var clearing by remember { mutableStateOf(false) }
     var audioBytes by remember { mutableLongStateOf(0L) }
     var clearingAudio by remember { mutableStateOf(false) }
     var confirmUnlimitedCache by remember { mutableStateOf(false) }
     val cacheSettings by app.settings.cache.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) {
-        cacheBytes = app.imageCache.diskBytes()
-        audioBytes = app.audioCache.bytes()
-    }
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val wide = maxWidth >= 840.dp
     BackHandler(enabled = !wide && page != null) { pageName = null }
     val activePage = page ?: if (wide) SettingsPage.APPEARANCE else null
+    LaunchedEffect(activePage) {
+        if (activePage == SettingsPage.STORAGE) {
+            cacheBytes = app.imageCache.diskBytes()
+            audioBytes = app.audioCache.bytes()
+        }
+    }
     Scaffold(topBar = { TopAppBar(title = { Text(if (wide) strings(R.string.main_activity_11) else page?.title ?: strings(R.string.main_activity_11)) }, navigationIcon = {
         IconButton(onClick = { if (!wide && page != null) pageName = null else onBack() }) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, strings(R.string.about_activity_2))

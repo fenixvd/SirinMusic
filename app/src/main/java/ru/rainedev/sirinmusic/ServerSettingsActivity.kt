@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -152,6 +153,9 @@ private fun ServerSettingsScreen(app: SirinApp, onBack: () -> Unit) {
         TextButton(onClick = { restartDialog = false; action { app.api.restartServer(); notice = strings(R.string.server_settings_activity_41) } }) { Text(strings(R.string.server_settings_activity_42)) }
     }, dismissButton = { TextButton(onClick = { restartDialog = false }) { Text(strings(R.string.account_activity_71)) } })
     qr?.let { bitmap -> AlertDialog(onDismissRequest = { qr = null }, title = { Text(strings(R.string.server_settings_activity_43)) }, text = {
-        Column { Text(qrUrl); Image(bitmap.asImageBitmap(), strings(R.string.server_settings_activity_44), Modifier.fillMaxWidth().aspectRatio(1f)) }
+        Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(qrUrl)
+            Image(bitmap.asImageBitmap(), strings(R.string.server_settings_activity_44), Modifier.sizeIn(maxWidth = 220.dp, maxHeight = 220.dp).fillMaxWidth().aspectRatio(1f))
+        }
     }, confirmButton = { TextButton(onClick = { qr = null }) { Text(strings(R.string.account_activity_75)) } }) }
 }

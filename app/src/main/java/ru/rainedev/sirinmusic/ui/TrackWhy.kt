@@ -4,6 +4,7 @@ import ru.rainedev.sirinmusic.R
 import ru.rainedev.sirinmusic.data.Track
 import ru.rainedev.sirinmusic.strings
 import androidx.compose.runtime.Composable
+import java.util.Locale
 
 fun radioSourceLabelRes(code: String?): Int? = when (code) {
     "exploit" -> R.string.radio_source_exploit
@@ -19,11 +20,19 @@ fun radioSourceLabelRes(code: String?): Int? = when (code) {
     else -> null
 }
 
-/** Сервер присылает и источник, и объяснение; оба видны, когда они различаются. */
+/** Сервер присылает технические коды источника и этапа выбора трека. */
 @Composable
 fun trackWhyLabel(track: Track?): String? {
     val t = track ?: return null
-    val source = radioSourceLabelRes(t.source)?.let { strings(it) } ?: t.source?.takeIf { it.isNotBlank() }
-    val explanation = t.explanation?.trim()?.takeIf { it.isNotEmpty() && it != t.source }
-    return listOfNotNull(source, explanation).distinct().joinToString(" · ").ifBlank { null }
+    val source = t.source?.trim()?.takeIf { it.isNotEmpty() }?.let { code ->
+        radioSourceLabelRes(code.lowercase(Locale.ROOT))?.let { strings(it) } ?: code
+    }
+    val explanation = t.explanation?.split('·')?.mapNotNull { part ->
+        val token = part.trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        when (val code = token.lowercase(Locale.ROOT)) {
+            "sequence" -> strings(R.string.radio_explanation_sequence)
+            else -> radioSourceLabelRes(code)?.let { strings(it) } ?: token
+        }
+    }.orEmpty()
+    return (listOfNotNull(source) + explanation).distinct().joinToString(" · ").ifBlank { null }
 }

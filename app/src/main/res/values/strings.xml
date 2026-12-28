@@ -382,6 +382,7 @@
     <string name="radio_source_refill">Queue refill</string>
     <string name="radio_source_manual">Picked by you</string>
     <string name="radio_source_back">Back</string>
+    <string name="radio_explanation_sequence">Chosen for this queue</string>
     <string name="playlists_screen_1">Create</string>
     <string name="playlists_screen_2">Refresh playlists</string>
     <string name="playlists_screen_3">No playlists yet</string>
