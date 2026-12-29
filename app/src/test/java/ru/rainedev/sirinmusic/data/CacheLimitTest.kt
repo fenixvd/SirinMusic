@@ -17,5 +17,6 @@ class CacheLimitTest {
         assertNull(parseCacheLimitGb("0.05"))
         assertNull(parseCacheLimitGb("513"))
         assertNull(parseCacheLimitGb("abc"))
+        assertNull(parseCacheLimitGb("NaN"))
     }
 }

@@ -8,7 +8,7 @@ internal interface PlaylistRepository {
     suspend fun createSmart(name: String, description: String, ruleJson: String): Playlist = error("Smart playlists are not supported")
     suspend fun editSmart(playlist: Playlist, name: String, description: String, ruleJson: String): Playlist = error("Smart playlists are not supported")
     suspend fun delete(id: Long)
-    suspend fun add(id: Long, trackId: Long)
+    suspend fun add(id: Long, trackId: Long): String?
     suspend fun remove(id: Long, itemId: String)
     suspend fun reorder(id: Long, itemIds: List<String>): Playlist
 }

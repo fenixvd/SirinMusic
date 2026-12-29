@@ -124,7 +124,9 @@ private fun AccountScreen(app: SirinApp, api: AccountApi?, onBack: () -> Unit) {
                     val profile = account.activeProfile ?: kotlin.error(strings(R.string.account_activity_19))
                     val issue = api.createDevice("Sirin Music Android", profile.id)
                     MusikApi(ServerConnection(api.origin, issue.token, app.settings.clientId)).validateConnection()
-                    app.playback.stop(); app.settings.setConnection(api.origin, issue.token)
+                    app.playback.stopDeviceControl()
+                    app.playback.stop()
+                    app.settings.switchConnection(api.origin, issue.token)
                     devices = api.devices(); notice = strings(R.string.account_activity_20, profile.name)
                 } }, enabled = !busy && account.activeProfile != null) { Text(strings(R.string.account_activity_21)) }
                 OutlinedTextField(newProfile, { newProfile = it }, label = { Text(strings(R.string.account_activity_22)) }, enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())

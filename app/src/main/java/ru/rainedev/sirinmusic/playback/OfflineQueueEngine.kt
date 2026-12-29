@@ -18,7 +18,7 @@ object OfflineQueueEngine {
         val index = currentIndex(queue, current, hint)
         return when {
             index < queue.lastIndex -> index + 1
-            repeatAll && queue.size > 1 -> 0
+            repeatAll -> 0
             else -> null
         }
     }
@@ -40,6 +40,23 @@ object OfflineQueueEngine {
         playable: (Track) -> Boolean,
         wrap: Boolean = false,
     ): Track? = nextPlayableIndex(queue, startIndex, playable, wrap)?.let(queue::get)
+
+    fun previousPlayableIndex(queue: List<Track>, startIndex: Int, playable: (Track) -> Boolean, wrap: Boolean): Int? {
+        if (startIndex !in queue.indices) return null
+        for (offset in queue.indices) {
+            if (!wrap && offset > startIndex) break
+            val index = (startIndex - offset + queue.size) % queue.size
+            val track = queue[index]
+            if (track.ready && track.key > 0 && playable(track)) return index
+        }
+        return null
+    }
+
+    fun selectedIndex(queue: List<Track>, index: Int, trackId: Long?): Int? {
+        if (trackId == null) return index.takeIf { it in queue.indices }
+        if (queue.getOrNull(index)?.key == trackId) return index
+        return queue.indexOfFirst { it.key == trackId }.takeIf { it >= 0 }
+    }
 
     fun nextPlayableIndex(queue: List<Track>, startIndex: Int, playable: (Track) -> Boolean, wrap: Boolean): Int? {
         if (startIndex !in queue.indices) return null

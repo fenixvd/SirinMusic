@@ -38,7 +38,8 @@ fun LyricsScreen(api: MusikApi, player: PlayerUi, onSeek: (Double) -> Unit, cont
         try {
             val loaded = api.lyrics(id)
             lyrics = loaded
-            store?.saveLyrics(id, loaded)
+            try { store?.saveLyrics(id, loaded) }
+            catch (_: java.io.IOException) { /* Уже полученный текст остаётся на экране. */ }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             lyrics = store?.lyrics(id)

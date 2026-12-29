@@ -61,6 +61,15 @@ class Settings(context: Context) : ConnectionSettings {
     /** Настройки кеша музыки: включённость, префетч очереди, лимит размера. */
     val cache = _cache.asStateFlow()
 
+    private val _connectionRevision = MutableStateFlow(0L)
+    val connectionRevision = _connectionRevision.asStateFlow()
+
+    /** Изменения из отдельных Activity должны сразу отменять запросы старого профиля. */
+    fun switchConnection(url: String, apiToken: String) {
+        setConnection(url, apiToken)
+        _connectionRevision.value++
+    }
+
     fun setCacheSettings(value: CacheSettings) {
         cachePrefs.edit().putBoolean("cache_music", value.cacheMusic)
             .putBoolean("prefetch_queue", value.prefetchQueue).putLong("limit_bytes", value.limitBytes).apply()

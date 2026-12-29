@@ -86,7 +86,7 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             app.playback.ui.map { ui ->
                 val id = ui.current?.key
-                Triple(id, ui.ratings[id] == "like", id in ui.ratingPending)
+                Triple(id, ui.ratings[id] == "like", id in ui.ratingPending || !ui.hasServerSession)
             }.distinctUntilChanged().collect { (id, liked, pending) ->
                 session?.setMediaButtonPreferences(listOf(
                     CommandButton.Builder(if (liked) CommandButton.ICON_THUMB_UP_FILLED else CommandButton.ICON_THUMB_UP_UNFILLED)

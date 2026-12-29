@@ -98,8 +98,8 @@ private fun JsonObject.number(name: String): Double =
         ?: throw DeviceCommandError("bad_payload")
 
 private fun JsonObject.boolValue(name: String, default: Boolean): Boolean {
-    val primitive = this[name] as? JsonPrimitive ?: return default
-    return primitive.booleanOrNull ?: primitive.contentOrNull?.toBooleanStrictOrNull() ?: default
+    val value = this[name] ?: return default
+    return (value as? JsonPrimitive)?.booleanOrNull ?: throw DeviceCommandError("bad_payload")
 }
 
 /**

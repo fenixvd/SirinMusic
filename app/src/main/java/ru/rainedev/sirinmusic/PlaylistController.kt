@@ -8,6 +8,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.jsonObject
 import java.io.IOException
 import ru.rainedev.sirinmusic.data.LibraryMutation
@@ -31,6 +33,10 @@ internal class PlaylistController(
     val state = _state.asStateFlow()
     private var listRevision = 0L
     private val revisions = mutableMapOf<Long, Long>()
+    private val writes = Mutex()
+
+    private suspend fun pending(id: Long) =
+        outbox?.scoped(store)?.pending()?.any { it.playlistId == id && it.type.startsWith("playlist_") } == true
 
     private suspend fun current(key: String): Boolean = jobs.isCurrent(key, currentCoroutineContext()[Job])
     private fun message(e: Exception) = e.userMessage()
@@ -39,7 +45,9 @@ internal class PlaylistController(
         val revision = listRevision
         _state.update { it.copy(loading = true) }
         try {
-            val playlists = repository.list()
+            val remote = repository.list()
+            val deleted = outbox?.scoped(store)?.pending().orEmpty().filter { it.type == "playlist_delete" }.map { it.playlistId }.toSet()
+            val playlists = remote.filterNot { it.id in deleted }
             currentCoroutineContext().ensureActive()
             if (current("list") && revision == listRevision) {
                 store?.savePlaylists(playlists)
@@ -66,6 +74,7 @@ internal class PlaylistController(
                 }
             }
             try {
+                if (pending(id)) return@launch
                 val playlist = repository.get(id)
                 currentCoroutineContext().ensureActive()
                 if (current("detail") && _state.value.selectedId == id && revisions[id] == revision) {
@@ -140,7 +149,7 @@ internal class PlaylistController(
     }
 
     fun delete(id: Long): Job? = mutate {
-        writeOrQueue(LibraryMutation("playlist_delete", playlistId = id)) { repository.delete(id) }
+        val sent = writeOrQueue(LibraryMutation("playlist_delete", playlistId = id)) { repository.delete(id) }
         currentCoroutineContext().ensureActive()
         changed(id)
         if (_state.value.selectedId == id) jobs.cancel("detail")
@@ -149,8 +158,8 @@ internal class PlaylistController(
             playlist = if (it.selectedId == id) null else it.playlist,
             detailLoading = if (it.selectedId == id) false else it.detailLoading,
             deletedId = id) }
-        store?.savePlaylists(next)
-        if (online()) load()
+        store?.removePlaylist(id, next)
+        if (sent) load()
     }
 
     fun consumeDeletion(id: Long) {
@@ -158,17 +167,19 @@ internal class PlaylistController(
     }
 
     fun add(id: Long, trackId: Long): Job? = mutate {
-        writeOrQueue(LibraryMutation("playlist_add", trackId = trackId, playlistId = id)) { repository.add(id, trackId) }
+        val mutation = LibraryMutation("playlist_add", trackId = trackId, playlistId = id,
+            itemId = "local-${java.util.UUID.randomUUID()}")
+        val sent = writeOrQueue(mutation) { repository.add(id, trackId) }
         currentCoroutineContext().ensureActive()
         changed(id)
-        if (online()) refreshAfterWrite(id) else applyLocalAdd(id, trackId)
+        if (sent) refreshAfterWrite(id) else applyLocalAdd(id, trackId, mutation.itemId)
         onMessage(strings(R.string.app_view_model_23))
     }
     fun remove(id: Long, itemId: String): Job? = mutate {
-        writeOrQueue(LibraryMutation("playlist_remove", playlistId = id, itemId = itemId)) { repository.remove(id, itemId) }
+        val sent = writeOrQueue(LibraryMutation("playlist_remove", playlistId = id, itemId = itemId)) { repository.remove(id, itemId) }
         currentCoroutineContext().ensureActive()
         changed(id)
-        if (online()) refreshAfterWrite(id) else applyLocalRemove(id, itemId)
+        if (sent) refreshAfterWrite(id) else applyLocalRemove(id, itemId)
     }
     fun move(playlist: Playlist, index: Int, delta: Int): Job? = reorder(playlist, index, index + delta)
 
@@ -184,7 +195,7 @@ internal class PlaylistController(
             val ordered = full.tracks.map { if (it.itemId in visible) moved.next() else it }
             val ids = ordered.map { it.itemId }
             val saved = try {
-                if (!online()) throw IOException("offline")
+                if (!online() || pending(playlist.id)) throw IOException("offline")
                 repository.reorder(playlist.id, ids)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -212,6 +223,7 @@ internal class PlaylistController(
                 if (!online()) return@launch
                 val revision = revisions[playlist.id]
                 try {
+                    if (pending(playlist.id)) continue
                     val detail = repository.get(playlist.id)
                     if (current("details") && revision == revisions[playlist.id]) store?.savePlaylist(detail)
                 } catch (e: CancellationException) { throw e }
@@ -220,17 +232,27 @@ internal class PlaylistController(
         }
     }
 
-    suspend fun flushOutbox(target: PlaylistRepository = repository) {
+    suspend fun flushOutbox(target: PlaylistRepository = repository): Unit = writes.withLock {
         val queue = outbox?.scoped(store) ?: return
-        val pending = queue.pending().filter { it.type.startsWith("playlist_") }
-        if (pending.isEmpty() || !online()) return
+        val batch = queue.pending().filter { it.type.startsWith("playlist_") }
+        if (batch.isEmpty() || !online()) return
         val blocked = mutableSetOf<Long>()
-        for (mutation in pending) {
+        var operations = batch.associateBy { it.operationId }
+        for (original in batch) {
+            val mutation = operations[original.operationId] ?: continue
             if (mutation.playlistId in blocked) continue
             try {
                 when (mutation.type) {
                     "playlist_delete" -> target.delete(mutation.playlistId)
-                    "playlist_add" -> target.add(mutation.playlistId, mutation.trackId)
+                    "playlist_add" -> {
+                        val added = target.add(mutation.playlistId, mutation.trackId)
+                        queue.acknowledge(mutation, added)
+                        if (mutation.itemId.isNotBlank()) {
+                            operations = queue.pending().associateBy { it.operationId }
+                            resolveLocalItem(mutation.playlistId, mutation.itemId, added)
+                        }
+                        continue
+                    }
                     "playlist_remove" -> target.remove(mutation.playlistId, mutation.itemId)
                     "playlist_reorder" -> target.reorder(mutation.playlistId, mutation.itemIds)
                     else -> continue
@@ -239,23 +261,41 @@ internal class PlaylistController(
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { blocked += mutation.playlistId }
         }
-        if (blocked.isEmpty()) load()
+        if (blocked.isEmpty()) {
+            load()
+            _state.value.selectedId?.takeIf { id -> batch.any { it.playlistId == id && it.type != "playlist_delete" } }
+                ?.let { open(it, clear = false) }
+        }
     }
 
-    private suspend fun writeOrQueue(mutation: LibraryMutation, write: suspend () -> Unit) {
+    private suspend fun writeOrQueue(mutation: LibraryMutation, write: suspend () -> Unit): Boolean {
         try {
-            if (!online()) throw IOException("offline")
+            if (!online() || pending(mutation.playlistId)) throw IOException("offline")
             write()
+            return true
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             if (e.isConnectionFailure()) outbox?.scoped(store)?.enqueue(mutation) ?: throw e
             else throw e
+            return false
         }
     }
 
-    private suspend fun applyLocalAdd(id: Long, trackId: Long) {
+    private suspend fun resolveLocalItem(id: Long, local: String, added: String?) {
         val current = _state.value.playlist?.takeIf { it.id == id } ?: store?.playlist(id) ?: return
-        val item = PlaylistItem(itemId = "local-$trackId-${current.tracks.size}", trackId = trackId)
+        if (current.tracks.none { it.itemId == local }) return
+        val tracks = current.tracks.mapNotNull { item ->
+            if (item.itemId == local) added?.let { item.copy(itemId = it) } else item
+        }
+        changed(id)
+        val saved = current.copy(tracks = tracks, trackCount = tracks.size)
+        store?.savePlaylist(saved)
+        if (_state.value.selectedId == id) _state.update { it.copy(playlist = saved) }
+    }
+
+    private suspend fun applyLocalAdd(id: Long, trackId: Long, itemId: String) {
+        val current = _state.value.playlist?.takeIf { it.id == id } ?: store?.playlist(id) ?: return
+        val item = PlaylistItem(itemId = itemId, trackId = trackId)
         val saved = current.copy(tracks = current.tracks + item, trackCount = current.trackCount + 1)
         store?.savePlaylist(saved)
         if (_state.value.selectedId == id) _state.update { it.copy(playlist = saved) }
@@ -278,7 +318,7 @@ internal class PlaylistController(
         if (_state.value.busy) return null
         _state.update { it.copy(busy = true, editor = it.editor?.copy(error = null)) }
         return jobs.launchIfIdle("mutation") {
-            try { block() }
+            try { writes.withLock { block() } }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (current("mutation")) {

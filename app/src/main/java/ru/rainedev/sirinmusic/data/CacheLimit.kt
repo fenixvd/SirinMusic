@@ -15,6 +15,6 @@ fun cacheLimitGbText(bytes: Long): String {
 
 fun parseCacheLimitGb(text: String): Long? {
     val gb = text.trim().replace(',', '.').toDoubleOrNull() ?: return null
-    if (gb < CACHE_LIMIT_MIN_GB || gb > CACHE_LIMIT_MAX_GB) return null
+    if (!gb.isFinite() || gb < CACHE_LIMIT_MIN_GB || gb > CACHE_LIMIT_MAX_GB) return null
     return (gb * CACHE_LIMIT_GB_BYTES).toLong().coerceAtLeast(1L)
 }

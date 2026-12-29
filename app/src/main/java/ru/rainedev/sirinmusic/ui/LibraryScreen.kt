@@ -25,6 +25,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+/** null означает, что результат именно этого запроса ещё не готов. */
+@Composable
+private fun <T> searchRows(
+    active: Boolean, rows: List<T>, query: String, matches: (T, String) -> Boolean,
+): List<T>? {
+    if (!active) return emptyList()
+    if (query.isEmpty()) return rows
+    var result by remember(rows, query) { mutableStateOf<List<T>?>(null) }
+    LaunchedEffect(rows, query) {
+        delay(200)
+        result = withContext(Dispatchers.Default) { filterLibrary(rows, query, matches) }
+    }
+    return result
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(state: AppState, ratings: Map<Long, String>, ratingPending: Set<Long>, hasSession: Boolean, artworkUrl: (String?, Int) -> String?,
@@ -36,39 +51,25 @@ fun LibraryScreen(state: AppState, ratings: Map<Long, String>, ratingPending: Se
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     var favoritesFilter by rememberSaveable { mutableStateOf(favoritesOnly) }
-    val sourceTracks = tracksOnDevice(if (favoritesFilter) state.favorites else state.tracks, state.cachedTrackIds, state.offline)
-    val tracks = sourceTracks
-    val artists = if (state.offline) artistsOnDevice(sourceTracks) else if (favoritesFilter) state.favoriteArtistRows else state.artists
-    val albums = if (state.offline) albumsOnDevice(sourceTracks) else if (favoritesFilter) state.favoriteAlbumRows else state.albums
+    val source = if (favoritesFilter) state.favorites else state.tracks
+    val tracks = remember(source, state.cachedTrackIds, state.offline) {
+        tracksOnDevice(source, state.cachedTrackIds, state.offline)
+    }
+    val artists = if (state.offline && tab == 1) remember(tracks) { artistsOnDevice(tracks) }
+        else if (favoritesFilter) state.favoriteArtistRows else state.artists
+    val albums = if (state.offline && tab == 2) remember(tracks) { albumsOnDevice(tracks) }
+        else if (favoritesFilter) state.favoriteAlbumRows else state.albums
     val favoriteIds = remember(state.favorites) { state.favorites.map { it.key }.toSet() }
     val needle = query.trim()
-    var searchPending by remember(needle, tab, tracks, artists, albums) { mutableStateOf(needle.isNotEmpty()) }
-    // Только открытая вкладка; быстрый ввод отменяет предыдущий поиск.
-    val shownTracks by produceState(initialValue = tracks, tracks, needle, tab) {
-        if (tab == 0 && needle.isNotEmpty()) value = emptyList()
-        value = if (tab != 0) emptyList() else if (needle.isEmpty()) tracks else {
-            delay(200)
-            withContext(Dispatchers.Default) { filterLibrary(tracks, needle, ::trackMatches) }
-        }
-        if (tab == 0) searchPending = false
+    val trackRows = searchRows(tab == 0, tracks, needle, ::trackMatches)
+    val artistRows = searchRows(tab == 1, artists, needle) { item, q -> item.artist.contains(q, ignoreCase = true) }
+    val albumRows = searchRows(tab == 2, albums, needle) { item, q ->
+        item.album.contains(q, ignoreCase = true) || item.artist.contains(q, ignoreCase = true)
     }
-    val shownArtists by produceState(initialValue = artists, artists, needle, tab) {
-        if (tab == 1 && needle.isNotEmpty()) value = emptyList()
-        value = if (tab != 1) emptyList() else if (needle.isEmpty()) artists else {
-            delay(200)
-            withContext(Dispatchers.Default) { filterLibrary(artists, needle) { item, q -> item.artist.contains(q, ignoreCase = true) } }
-        }
-        if (tab == 1) searchPending = false
-    }
-    val shownAlbums by produceState(initialValue = albums, albums, needle, tab) {
-        if (tab == 2 && needle.isNotEmpty()) value = emptyList()
-        value = if (tab != 2) emptyList() else if (needle.isEmpty()) albums else {
-            delay(200)
-            withContext(Dispatchers.Default) { filterLibrary(albums, needle) { item, q ->
-                item.album.contains(q, ignoreCase = true) || item.artist.contains(q, ignoreCase = true) } }
-        }
-        if (tab == 2) searchPending = false
-    }
+    val searchPending = trackRows == null || artistRows == null || albumRows == null
+    val shownTracks = trackRows.orEmpty()
+    val shownArtists = artistRows.orEmpty()
+    val shownAlbums = albumRows.orEmpty()
     PullToRefreshBox(isRefreshing = state.libraryLoading, onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
     Column(Modifier.fillMaxSize()) {
@@ -89,11 +90,11 @@ fun LibraryScreen(state: AppState, ratings: Map<Long, String>, ratingPending: Se
             if (empty && !state.libraryLoading && !searchPending) item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyState(
                     when {
-                        state.offline -> strings(R.string.offline_library_empty)
+                        state.offline && needle.isEmpty() -> strings(R.string.offline_library_empty)
                         favoritesFilter -> strings(R.string.library_screen_6)
                         else -> strings(R.string.library_screen_7)
                     },
-                    if (state.offline) strings(R.string.offline_library_empty_hint) else strings(R.string.library_screen_8),
+                    if (state.offline && needle.isEmpty()) strings(R.string.offline_library_empty_hint) else strings(R.string.library_screen_8),
                 )
             }
             when (tab) {

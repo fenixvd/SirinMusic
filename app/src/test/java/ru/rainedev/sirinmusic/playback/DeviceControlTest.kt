@@ -123,6 +123,11 @@ class DeviceControlTest {
         val badPlay = executeDeviceCommand(DeviceCommand("p", "play_session", JsonObject(emptyMap())), playback)
         assertFalse(badPlay.ok)
         assertEquals("bad_payload", badPlay.error)
+        val malformed = DeviceCommand("bad", "play_session", buildJsonObject {
+            put("session_id", "s")
+            put("autoplay", "maybe")
+        })
+        assertEquals("bad_payload", executeDeviceCommand(malformed, playback).error)
         val unknown = executeDeviceCommand(DeviceCommand("u", "restart"), playback)
         assertFalse(unknown.ok)
         assertEquals("unknown_action", unknown.error)

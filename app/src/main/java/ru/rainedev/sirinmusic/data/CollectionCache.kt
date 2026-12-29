@@ -23,8 +23,13 @@ data class LaterTrack(
 data class LaterReply(val tracks: List<LaterTrack> = emptyList(), val count: Int = 0)
 
 fun tracksFromRadio(start: RadioStart): List<Track> =
-    (listOfNotNull(start.current) + start.queue + start.tracks)
+    if (start.fixed && start.tracks.isNotEmpty()) start.tracks.filter { it.ready && it.key > 0 }
+    else (listOfNotNull(start.current) + start.queue + start.tracks)
         .filter { it.ready && it.key > 0 }
         .distinctBy { it.key }
+
+internal fun availableCollections(collections: List<CachedCollection>, cached: Set<Long>): Set<String> =
+    collections.filter { collection -> collection.tracks.any { it.ready && it.key in cached } }
+        .mapTo(mutableSetOf()) { it.key }
 
 fun collectionFileName(key: String) = "collection-${key.replace(Regex("[^A-Za-z0-9._-]"), "_")}.json"

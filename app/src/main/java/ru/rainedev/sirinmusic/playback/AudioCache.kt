@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import ru.rainedev.sirinmusic.data.atomicWrite
 
 /**
  * Read-through кеш очереди: проигранные и prefetch-треки оседают в filesDir/audio_cache.
@@ -59,7 +60,7 @@ class AudioCache(context: Context) {
         withContext(Dispatchers.IO) {
             val complete = keys.filter(::isFullyCached)
             check(complete.size == keys.size) { "Incomplete cache download" }
-            pinsFile.writeText((pinned + complete).joinToString("\n"))
+            pinsFile.atomicWrite((pinned + complete).joinToString("\n"))
             pinned.addAll(complete)
         }
     }

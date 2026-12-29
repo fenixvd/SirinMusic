@@ -207,6 +207,35 @@ class MusikApiTest : ru.rainedev.sirinmusic.LocalizedTest() {
         assertFalse(p.tracks.last().asTrack().ready)
         assertEquals("Missing", p.tracks.last().asTrack().title)
     }
+    @Test fun preservesSessionErrorCodeButAcceptsNonJsonProxyErrors() = runBlocking {
+        status = 404
+        for ((response, expected) in listOf(
+            """{"code":"session_not_found","error":"expired"}""" to "session_not_found",
+            "<html>Not found</html>" to null,
+        )) {
+            body = response
+            try {
+                api.event("skip", 42, "s", null, 0.0, 10.0, 0.0)
+                fail("404 must fail")
+            } catch (e: ApiException) {
+                assertEquals(404, e.code)
+                assertEquals(expected, e.serverCode)
+            }
+        }
+    }
+
+    @Test fun explicitQueueStartsAtSecondOccurrenceWithoutTrackIdOverride() = runBlocking {
+        body = """{"fixed":true,"index":2,"current":{"id":7}}"""
+        val reply = api.playTracks(listOf(7, 8, 7, 9), 2, "Mix")
+        val request = requests.take()
+        val payload = Json.parseToJsonElement(request.third).jsonObject
+        assertEquals("/api/play", request.second)
+        assertEquals("[7,8,7,9]", payload["track_ids"].toString())
+        assertEquals("2", payload["start_index"].toString())
+        assertFalse("start_track_id" in payload)
+        assertEquals(2, reply.index)
+    }
+
     @Test fun playlistMutationVerbsAndEscaping() = runBlocking {
         api.createPlaylist("Quotes \" and /", "line\nbreak")
         val create = requests.take(); assertEquals("POST", create.first)
@@ -214,7 +243,9 @@ class MusikApiTest : ru.rainedev.sirinmusic.LocalizedTest() {
         api.editPlaylist(Playlist(id = 9, allowDuplicates = true), "New", "Description")
         val edit = requests.take(); assertEquals("PATCH", edit.first)
         assertEquals("true", Json.parseToJsonElement(edit.third).jsonObject["allow_duplicates"]!!.jsonPrimitive.content)
-        api.addPlaylistTrack(9, 42); assertEquals("/api/playlists/9/tracks", requests.take().second)
+        body = """{"added":1,"item_id":"new-item"}"""
+        assertEquals("new-item", api.addPlaylistTrack(9, 42))
+        assertEquals("/api/playlists/9/tracks", requests.take().second)
         api.removePlaylistTrack(9, "item/id")
         assertEquals(Triple("DELETE", "/api/playlists/9/tracks/item%2Fid", ""), requests.take())
         api.deletePlaylist(9); assertEquals(Triple("DELETE", "/api/playlists/9?hard=1", ""), requests.take())

@@ -11,7 +11,7 @@ import okhttp3.Response
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class ApiException(val code: Int, message: String) : IOException(message)
+class ApiException(val code: Int, message: String, val serverCode: String? = null) : IOException(message)
 
 internal val apiJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 

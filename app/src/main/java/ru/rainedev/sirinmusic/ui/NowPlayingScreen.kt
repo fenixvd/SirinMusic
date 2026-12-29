@@ -189,10 +189,10 @@ fun NowPlayingScreen(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 val pending = track?.key in ui.ratingPending
-                IconButton(onClick = onLike, enabled = track != null && !pending && ui.ratings[track.key] != "like") {
+                IconButton(onClick = onLike, enabled = ui.hasServerSession && track != null && !pending && ui.ratings[track.key] != "like") {
                     Icon(Icons.Rounded.ThumbUp, strings(R.string.playback_service_2), tint = if (ui.ratings[track?.key] == "like") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = onDislike, enabled = track != null && !pending && ui.ratings[track.key] != "dislike") {
+                IconButton(onClick = onDislike, enabled = ui.hasServerSession && track != null && !pending && ui.ratings[track.key] != "dislike") {
                     Icon(Icons.Rounded.ThumbDown, strings(R.string.now_playing_screen_3), tint = if (ui.ratings[track?.key] == "dislike") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 FavoriteButton(track != null && track.key in ui.favorites, track != null && !favoriteBusy, onFavorite)
@@ -288,7 +288,7 @@ fun NowPlayingScreen(
             val collapseStartPx = with(density) { 220.dp.toPx() }
             var hostCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             val headerVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == 0 }
-            val titleTopPx = hostCoords?.let { host ->
+            val titleTopPx = hostCoords?.takeIf { it.isAttached }?.let { host ->
                 titleBlockCoords?.takeIf { it.isAttached }?.let { title ->
                     host.localPositionOf(title, androidx.compose.ui.geometry.Offset.Zero).y
                 }

@@ -66,8 +66,8 @@ class ArtworkCache(private val dir: File, private val profile: () -> String = { 
         if (has(path, width)) return@withContext
         val request = Request.Builder().url(url).tag(ArtworkCache::class.java, this@ArtworkCache).build()
         val owner = profile()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use
+        client.newCall(request).awaitBody { response ->
+            if (!response.isSuccessful) return@awaitBody
             val bytes = response.peekBody(MAX_ART_BYTES + 1).bytes()
             if (bytes.size <= MAX_ART_BYTES) store(path, width, bytes, owner)
         }

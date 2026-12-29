@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -156,9 +157,13 @@ fun PinnedCurrentTrack(
 
 @Composable
 fun rememberPinnedCurrent(listState: LazyListState, currentLazyIndex: Int): Boolean {
-    val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == currentLazyIndex }
-    val fullyVisible = item != null && item.offset >= 0
-    return shouldPinCurrentTrack(currentLazyIndex, listState.firstVisibleItemIndex, fullyVisible)
+    val pinned by remember(listState, currentLazyIndex) {
+        derivedStateOf {
+            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == currentLazyIndex }
+            shouldPinCurrentTrack(currentLazyIndex, listState.firstVisibleItemIndex, item != null && item.offset >= 0)
+        }
+    }
+    return pinned
 }
 
 @Composable

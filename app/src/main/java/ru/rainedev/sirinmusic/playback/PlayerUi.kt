@@ -2,6 +2,8 @@ package ru.rainedev.sirinmusic.playback
 
 import ru.rainedev.sirinmusic.data.Track
 
+internal const val LOCAL_SESSION_PREFIX = "local:"
+
 data class PlayerUi(
     val current: Track? = null,
     val queue: List<Track> = emptyList(),
@@ -23,4 +25,18 @@ data class PlayerUi(
     val ended: Boolean = false,
     val repeatOne: Boolean = false,
     val repeatAll: Boolean = false,
-)
+) {
+    val hasServerSession: Boolean
+        get() = !sessionId.isNullOrBlank() && !sessionId.startsWith(LOCAL_SESSION_PREFIX)
+
+    internal fun canRefreshFromServer(): Boolean =
+        !busy && (current == null || (hasServerSession && !ended))
+
+    internal fun finishRating(session: String, id: Long, rating: String?): PlayerUi {
+        if (sessionId != session) return this
+        return copy(
+            ratings = if (rating == null) ratings else ratings + (id to rating),
+            ratingPending = ratingPending - id,
+        )
+    }
+}

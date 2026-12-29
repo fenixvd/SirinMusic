@@ -183,6 +183,9 @@ data class Playlist(
 }
 
 @Serializable
+internal data class PlaylistAddReply(@SerialName("item_id") val itemId: String? = null)
+
+@Serializable
 data class PlaylistItem(
     @SerialName("item_id") val itemId: String = "",
     @SerialName("track_id") val trackId: Long = 0,

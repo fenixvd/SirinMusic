@@ -113,22 +113,19 @@ class PlaybackController(
     }
 
     private val restorer = PlaybackRestorer(scope,
-        readState = {
-            if (!connectivity.isOnline()) library.lastPlayback()?.let {
-                PlaybackState(it.sessionId.orEmpty(), it.current?.key ?: 0, it.positionSec, it.listenedSec, false, settings.clientId)
-            } else api.playbackState().state
-        },
-        readSession = { sessionId ->
-            if (!connectivity.isOnline()) library.lastPlayback()?.toRadioStart()
-                ?: error(strings(R.string.offline_need_server))
-            else api.now(sessionId)
-        },
-        canRestore = { !queueOwnedLocally && !player.playWhenReady && !_ui.value.busy && !syncUnavailable },
+        readState = { api.playbackState().state },
+        readSession = { api.now(it) },
+        canRestore = { !queueOwnedLocally && !player.playWhenReady && _ui.value.canRefreshFromServer() &&
+            !syncUnavailable && connectivity.isOnline() },
         onRestore = { restored ->
             val (saved, now, track) = restored
             val item = mediaItem(track)
             generation++ // Old pause saves/events must not overwrite the restored session.
+            startGate.pause()
             _ui.update { it.copy(sessionId = now.sessionId, queue = if (now.fixed) now.tracks else now.queue,
+                ratings = if (it.sessionId == now.sessionId) it.ratings else emptyMap(),
+                ratingPending = if (it.sessionId == now.sessionId) it.ratingPending else emptySet(),
+                contextIds = if (it.sessionId == now.sessionId) it.contextIds else emptyList(),
                 queueIndex = now.index ?: -1, sourceKey = it.sourceKey.takeIf { _ -> it.sessionId == now.sessionId },
                 fixed = now.fixed, mode = now.mode.orEmpty(), maturity = now.maturity) }
             installTrack(track, safePlaybackPosition(saved.positionSec, track.duration ?: 0.0), saved.listenedSec, resumed = true, item = item)
@@ -268,7 +265,7 @@ class PlaybackController(
     }
 
     fun playMix(kind: String, index: Int = 0, trackId: Long? = null) {
-        load(mixCacheKey(kind), offline = { localMixSession(kind, index) }) { api.playMix(kind, index, trackId) }
+        load(mixCacheKey(kind), offline = { localMixSession(kind, index, trackId) }) { api.playMix(kind, index, trackId) }
     }
 
     fun playTracks(tracks: List<Track>, index: Int, name: String, source: String? = null) {
@@ -287,6 +284,7 @@ class PlaybackController(
         val snapshot = _ui.value
         if (!snapshot.fixed || tracks == snapshot.queue) return
         queueOwnedLocally = true
+        restorer.cancel()
         val key = snapshot.current?.key
         val occurrence = snapshot.queue.take(snapshot.queueIndex.coerceAtLeast(0)).count { it.key == key }
         val nextIndex = index ?: tracks.indices.filter { tracks[it].key == key }.getOrNull(occurrence) ?: -1
@@ -382,7 +380,11 @@ class PlaybackController(
         if (_ui.value.busy) return
         if (_ui.value.ended) {
             val snapshot = _ui.value
-            if (snapshot.fixed && snapshot.sessionId != null) jumpToIndex(0)
+            if (snapshot.fixed && useLocalQueue()) {
+                val first = OfflineQueueEngine.nextPlayableIndex(snapshot.queue, 0, ::ensurePlayable, wrap = false)
+                if (first != null) jumpToIndex(first)
+                else _ui.update { it.copy(error = strings(R.string.offline_track_unavailable)) }
+            } else if (snapshot.fixed && snapshot.sessionId != null) jumpToIndex(0)
             else snapshot.current?.let { playTrack(it.key) }
             return
         }
@@ -400,6 +402,7 @@ class PlaybackController(
         player.seekTo((position * 1000).toLong())
         _ui.update { it.copy(positionSec = position) }
         if (ownsPlayback) syncOnce()
+        else scope.launch { persistPlayback() }
     }
 
     fun skip() = scope.launch {
@@ -472,43 +475,43 @@ class PlaybackController(
         val all = snapshot.repeatOne && snapshot.fixed
         player.repeatMode = if (one) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         _ui.update { it.copy(repeatOne = one, repeatAll = all) }
+        scope.launch { persistPlayback() }
     }
 
     fun rate(id: Long, type: String) {
         require(type == "like" || type == "dislike")
         val snapshot = _ui.value
         val session = snapshot.sessionId ?: return
-        if (id in snapshot.ratingPending || snapshot.ratings[id] == type) return
+        if (!snapshot.hasServerSession || id in snapshot.ratingPending || snapshot.ratings[id] == type) return
         restorer.cancel()
         val current = snapshot.current?.takeIf { it.key == id }
         val requestGeneration = generation
         _ui.update { it.copy(ratingPending = it.ratingPending + id) }
         scope.launch {
+            var confirmed: String? = null
             try {
                 val reply = api.event(type, id, session, current?.impressionId,
                     if (current != null) snapshot.positionSec else 0.0,
                     if (current != null) snapshot.durationSec else 0.0,
                     if (current != null) listenedSec else 0.0)
-                if (generation == requestGeneration) {
-                    applyQueue(reply)
-                    _ui.update { it.copy(ratings = it.ratings + (id to (reply.rating ?: type))) }
-                }
+                confirmed = reply.rating ?: type.takeUnless { reply.ignored }
+                if (generation == requestGeneration) applyQueue(reply)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (generation == requestGeneration) _ui.update { it.copy(error = e.userMessage()) } }
-            finally { if (generation == requestGeneration) _ui.update { it.copy(ratingPending = it.ratingPending - id) } }
+            finally { _ui.update { it.finishRating(session, id, confirmed) } }
         }
     }
 
     fun jumpTo(trackId: Long) = jump(trackId = trackId)
     fun jumpToIndex(index: Int) = jump(index = index)
     private fun jump(trackId: Long? = null, index: Int? = null) {
+        if (_ui.value.busy) return
+        restorer.cancel()
         if (useLocalQueue()) {
-            jumpLocal(trackId, index)
+            jumpLocal(trackId, index, startGate.requestPlay())
             return
         }
         val session = _ui.value.sessionId ?: return
-        if (_ui.value.busy) return
-        restorer.cancel()
         val requestGeneration = generation
         val startTicket = startGate.requestPlay()
         _ui.update { it.copy(busy = true, error = null) }
@@ -523,7 +526,7 @@ class PlaybackController(
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (requestGeneration == generation) {
-                    if (e.isConnectionFailure()) jumpLocal(trackId, index)
+                    if (e.isConnectionFailure()) jumpLocal(trackId, index, startTicket)
                     else _ui.update { it.copy(error = e.userMessage()) }
                 }
             }
@@ -533,24 +536,23 @@ class PlaybackController(
 
     private fun sendSimple(type: String) {
         val snapshot = _ui.value
-        if (snapshot.sessionId?.startsWith(LOCAL_SESSION_PREFIX) == true) return
+        if (!snapshot.hasServerSession) return
         val cur = snapshot.current ?: return
         val requestGeneration = generation
+        val event = PlaybackEventRecord(type, cur.key, snapshot.sessionId, cur.impressionId,
+            snapshot.positionSec, snapshot.durationSec, listenedSec, UUID.randomUUID().toString())
+        val profile = library.profileDir
+        val queue = outbox.scoped(profile)
         scope.launch {
-            runCatching {
-                api.event(
-                    type = type,
-                    trackId = cur.key,
-                    sessionId = snapshot.sessionId,
-                    impressionId = cur.impressionId,
-                    positionSec = snapshot.positionSec,
-                    durationSec = snapshot.durationSec,
-                    listenedSec = listenedSec,
-                )
-            }.onSuccess { if (generation == requestGeneration) applyQueue(it) }
+            if (!connectivity.isOnline()) {
+                enqueueEvent(queue, event)
+                return@launch
+            }
+            runCatching { event.send(api) }
+                .onSuccess { if (generation == requestGeneration) applyQueue(it) }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    if (generation == requestGeneration && e.isConnectionFailure()) enqueueEvent(type, snapshot, cur)
+                    if (profile == library.profileDir && e.isConnectionFailure()) enqueueEvent(queue, event)
                     else if (generation == requestGeneration) _ui.update { it.copy(error = e.userMessage()) }
                 }
         }
@@ -584,8 +586,7 @@ class PlaybackController(
             ownsPlayback = true
             val event = pendingClose.event(type, snapshot.sessionId, cur, snapshot.positionSec,
                 snapshot.durationSec, listenedSec, reason)
-            val reply = api.event(event.type, event.trackId, event.sessionId, event.impressionId,
-                event.position, event.duration, event.listened, eventId = event.id, reason = event.reason)
+            val reply = event.toRecord().send(api)
             if (requestGeneration != generation) {
                 if (forDevice) throw DeviceCommandError("busy")
                 return null
@@ -614,6 +615,7 @@ class PlaybackController(
                     } else {
                         player.pause()
                         _ui.update { it.copy(ended = true, isPlaying = false) }
+                        persistPlayback()
                     }
                 }
                 AdvanceAction.START_RADIO -> if (startGate.allows(startTicket)) startRadio()
@@ -720,7 +722,8 @@ class PlaybackController(
             .build()
     }
 
-    private fun installTrack(track: Track, position: Double, listened: Double, resumed: Boolean, item: MediaItem = mediaItem(track)) {
+    private fun installTrack(track: Track, position: Double, listened: Double, resumed: Boolean,
+                             item: MediaItem = mediaItem(track), ended: Boolean = false) {
         sessionConnection = settings.snapshot()
         audioCache.playingKey = streamUrl(track)
         pendingClose.clear()
@@ -731,11 +734,11 @@ class PlaybackController(
         startedReported = resumed
         _ui.update { it.copy(current = track, positionSec = position, durationSec = track.duration ?: 0.0,
             queueIndex = OfflineQueueEngine.currentIndex(it.queue, track, it.queueIndex),
-            ended = false, busy = false) }
+            ended = ended, busy = false) }
 
         player.playWhenReady = false
         player.setMediaItem(item, (position * 1000).toLong())
-        player.prepare()
+        if (!ended) player.prepare()
         scope.launch { persistPlayback() }
     }
 
@@ -796,23 +799,35 @@ class PlaybackController(
             val current = snapshot.current ?: return@withLock false
             if (snapshot.sessionId?.startsWith(LOCAL_SESSION_PREFIX) == true) {
                 persistPlayback()
-                return@withLock !strict
+                return@withLock !strict && generation == expected
             }
-            if (syncUnavailable) return@withLock !strict
+            if (syncUnavailable) {
+                if (!playing) persistPlayback()
+                return@withLock !strict && generation == expected
+            }
             val state = PlaybackState(snapshot.sessionId.orEmpty(), current.key,
                 safePlaybackPosition(player.currentPosition / 1000.0, snapshot.durationSec),
                 listenedSec, playing, settings.clientId, deviceId = androidDeviceId(settings.clientId))
             try {
+                if (!connectivity.isOnline()) throw IOException("offline")
                 val result = api.savePlaybackState(state, claim)
+                if (generation != expected) return@withLock false
+                // Даже при потере владения старый heartbeat больше не актуален.
+                try { outbox.scoped(library.profileDir).discardSavedState() }
+                catch (_: IOException) { /* Запись на сервер уже завершена. */ }
                 if (generation != expected) return@withLock false
                 if (!result.ok) {
                     ownsPlayback = false
+                    startGate.pause()
                     generation++
                     player.pause()
                     syncTicker?.cancel()
                     _ui.update { it.copy(busy = false, error = strings(R.string.playback_controller_4)) }
                     false
-                } else true
+                } else {
+                    if (!playing) persistPlayback()
+                    generation == expected
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: ApiException) {
                 if (generation != expected) false
@@ -827,8 +842,9 @@ class PlaybackController(
                 if (!strict && (e.isConnectionFailure() || !connectivity.isOnline())) {
                     try { outbox.scoped(library.profileDir).saveState(state) }
                     catch (_: IOException) { /* Не прерывать музыку при заполнении диска. */ }
+                    if (generation != expected) return@withLock false
                     persistPlayback()
-                    return@withLock true
+                    return@withLock generation == expected
                 }
                 if (generation == expected) _ui.update { it.copy(error = strings(R.string.playback_controller_6)) }
                 if (strict) throw DeviceCommandError("sync_failed")
@@ -1134,31 +1150,33 @@ class PlaybackController(
         if (generation != expected || _ui.value.current != null || _ui.value.busy) return
         val track = saved.current?.takeIf { it.key > 0 && it.ready } ?: return
         val item = mediaItem(track)
+        startGate.pause()
         queueOwnedLocally = saved.localOrder
         _ui.update { it.copy(sessionId = saved.sessionId, queue = saved.queue, fixed = saved.fixed,
             queueIndex = saved.queueIndex, sourceKey = saved.sourceKey,
             mode = saved.mode, ended = saved.ended, repeatOne = saved.repeatOne, repeatAll = saved.repeatAll) }
         player.repeatMode = if (saved.repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-        installTrack(track, safePlaybackPosition(saved.positionSec, track.duration ?: 0.0), saved.listenedSec, resumed = true, item = item)
+        installTrack(track, safePlaybackPosition(saved.positionSec, track.duration ?: 0.0), saved.listenedSec,
+            resumed = true, item = item, ended = saved.ended)
     }
 
-    private suspend fun localMixSession(kind: String, index: Int = 0): RadioStart {
+    private suspend fun localMixSession(kind: String, index: Int, trackId: Long?): RadioStart {
         val collection = library.collection(mixCacheKey(kind)) ?: error(strings(R.string.offline_need_server))
         val tracks = collection.tracks.filter { it.ready && it.key > 0 && fullyCached(it) }
-        return localFixedSession(tracks, index, kind)
+        val start = OfflineQueueEngine.selectedIndex(tracks, index, trackId) ?: error(strings(R.string.offline_track_unavailable))
+        return localFixedSession(tracks, start, kind)
     }
 
     private suspend fun localPlaylistSession(id: Long, index: Int, trackId: Long?): RadioStart {
         val playlist = library.playlist(id) ?: error(strings(R.string.offline_need_server))
         val tracks = playlist.tracks.map { it.asTrack() }.filter { it.ready && it.key > 0 && fullyCached(it) }
-        val start = if (trackId == null) index else tracks.indexOfFirst { it.key == trackId }
-        if (start < 0) error(strings(R.string.offline_track_unavailable))
+        val start = OfflineQueueEngine.selectedIndex(tracks, index, trackId) ?: error(strings(R.string.offline_track_unavailable))
         return localFixedSession(tracks, start, "playlist")
     }
 
     private suspend fun localFavoritesSession(trackId: Long): RadioStart {
         val tracks = library.favorites()?.tracks?.map { it.asTrack() }?.filter { it.ready && it.key > 0 && fullyCached(it) }.orEmpty()
-        val index = tracks.indexOfFirst { it.key == trackId }.coerceAtLeast(0)
+        val index = OfflineQueueEngine.selectedIndex(tracks, 0, trackId) ?: error(strings(R.string.offline_track_unavailable))
         return localFixedSession(tracks, index, "favorites")
     }
 
@@ -1192,7 +1210,11 @@ class PlaybackController(
         val current = snapshot.current ?: return
         val expected = generation
         val ticket = startGate.ticket
-        enqueueEvent(type, snapshot, current, reason)
+        if (snapshot.hasServerSession) {
+            val event = pendingClose.event(type, snapshot.sessionId, current, snapshot.positionSec,
+                snapshot.durationSec, listenedSec, reason)
+            enqueueEvent(outbox.scoped(library.profileDir), event.toRecord())
+        }
         if (generation != expected) {
             if (strict) throw DeviceCommandError("busy")
             return
@@ -1214,8 +1236,9 @@ class PlaybackController(
     private suspend fun previousLocal(strict: Boolean = false) {
         val snapshot = _ui.value
         val index = OfflineQueueEngine.previousIndex(snapshot.queue, snapshot.current, snapshot.repeatAll, snapshot.queueIndex)
+            ?.let { OfflineQueueEngine.previousPlayableIndex(snapshot.queue, it, ::ensurePlayable, snapshot.repeatAll) }
         val track = index?.let { snapshot.queue.getOrNull(it) }
-        if (track == null || !ensurePlayable(track)) {
+        if (track == null) {
             if (strict) throw DeviceCommandError("nothing_playing")
             _ui.update { it.copy(error = strings(R.string.offline_track_unavailable)) }
             return
@@ -1224,7 +1247,7 @@ class PlaybackController(
         if (strict) playAndWait(track, startGate.ticket) else play(track, startGate.ticket)
     }
 
-    private fun jumpLocal(trackId: Long?, index: Int?) {
+    private fun jumpLocal(trackId: Long?, index: Int?, startTicket: Long) {
         val snapshot = _ui.value
         val targetIndex = index ?: snapshot.queue.indexOfFirst { it.key == trackId }
         val track = snapshot.queue.getOrNull(targetIndex) ?: return
@@ -1233,14 +1256,12 @@ class PlaybackController(
             return
         }
         _ui.update { it.copy(queueIndex = targetIndex) }
-        play(track, startGate.requestPlay())
+        play(track, startTicket)
     }
 
-    private suspend fun enqueueEvent(type: String, snapshot: PlayerUi, track: Track, reason: String? = null) {
-        if (snapshot.sessionId?.startsWith(LOCAL_SESSION_PREFIX) == true) return
+    private suspend fun enqueueEvent(queue: PlaybackOutbox, event: PlaybackEventRecord) {
         try {
-            outbox.scoped(library.profileDir).enqueue(PlaybackEventRecord(type, track.key, snapshot.sessionId, track.impressionId,
-                snapshot.positionSec, snapshot.durationSec, listenedSec, UUID.randomUUID().toString(), reason))
+            queue.enqueue(event)
         } catch (_: IOException) {
             // Сбой записи истории не должен мешать переходу к следующему треку.
         }
@@ -1248,34 +1269,16 @@ class PlaybackController(
 
     private suspend fun flushPlaybackOutbox(client: MusikApi) {
         val queue = outbox.scoped(library.profileDir)
-        val pending = queue.snapshot()
-        val sent = mutableSetOf<String>()
-        for (event in pending.events) {
-            try {
-                client.event(event.type, event.trackId, event.sessionId, event.impressionId,
-                    event.positionSec, event.durationSec, event.listenedSec, event.eventId, event.reason)
-                sent += event.eventId
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { break }
+        queue.flushEvents { it.send(client) }
+        syncMutex.withLock {
+            val pending = queue.snapshot()
+            val state = pending.playback ?: return@withLock
+            // Не применять старую позицию поверх более новой сессии на этом телефоне.
+            val active = _ui.value
+            if (active.current == null || (active.sessionId == state.sessionId && active.current.key == state.trackId)) {
+                client.savePlaybackState(state, false)
+            }
+            queue.acknowledge(emptySet(), pending.revision)
         }
-        val saved = pending.playback?.let { state ->
-            try { if (client.savePlaybackState(state, false).ok) pending.revision else null }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
-        }
-        if (sent.isNotEmpty() || saved != null) queue.acknowledge(sent, saved)
-    }
-
-    private companion object {
-        const val LOCAL_SESSION_PREFIX = "local:"
     }
 }
-
-private fun LastPlaybackRecord.toRadioStart() = RadioStart(
-    sessionId = sessionId,
-    current = current,
-    queue = queue,
-    tracks = queue,
-    fixed = fixed,
-    mode = mode,
-)

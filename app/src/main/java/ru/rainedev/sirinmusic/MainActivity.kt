@@ -242,13 +242,13 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                             onCancelCache = vm::cancelPlaylistCache)
                     }
                     composable("library") {
-                        LibraryScreen(state, player.ratings, player.ratingPending, player.sessionId != null, vm::artworkUrl, { vm.playback.playTrack(it) },
+                        LibraryScreen(state, player.ratings, player.ratingPending, player.hasServerSession, vm::artworkUrl, { vm.playback.playTrack(it) },
                             { vm.playback.playArtist(it) }, { a, al -> vm.playback.playAlbum(a, al) }, vm::toggleFavorite,
                             vm::toggleArtistFavorite, vm::toggleAlbumFavorite, vm.playback::rate, { addTrackId = it }, padding,
                             onFavoriteTrack = vm.playback::playFavorite, onRefresh = { vm.refreshContent() })
                     }
                     composable("favorites") {
-                        LibraryScreen(state, player.ratings, player.ratingPending, player.sessionId != null, vm::artworkUrl, { vm.playback.playFavorite(it) },
+                        LibraryScreen(state, player.ratings, player.ratingPending, player.hasServerSession, vm::artworkUrl, { vm.playback.playFavorite(it) },
                             { vm.playback.playArtist(it) }, { a, al -> vm.playback.playAlbum(a, al) }, vm::toggleFavorite,
                             vm::toggleArtistFavorite, vm::toggleAlbumFavorite, vm.playback::rate, { addTrackId = it }, padding, favoritesOnly = true,
                             onRefresh = { vm.refreshContent() })
@@ -272,7 +272,7 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                     }
                     composable("pick/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { stack ->
                         val id = stack.arguments!!.getLong("id")
-                        LibraryScreen(state, player.ratings, player.ratingPending, player.sessionId != null, vm::artworkUrl, { vm.addToPlaylist(id, it) },
+                        LibraryScreen(state, player.ratings, player.ratingPending, player.hasServerSession, vm::artworkUrl, { vm.addToPlaylist(id, it) },
                             { }, { _, _ -> }, vm::toggleFavorite, vm::toggleArtistFavorite, vm::toggleAlbumFavorite,
                             vm.playback::rate, { vm.addToPlaylist(id, it) }, padding, selectionMode = true,
                             onRefresh = { vm.refreshContent() })

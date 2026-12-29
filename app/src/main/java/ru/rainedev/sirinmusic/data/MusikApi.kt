@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -74,14 +75,18 @@ class MusikApi(
         return target.toString()
     }
 
-    private suspend fun raw(path: String, body: String?, method: String = if (body == null) "GET" else "POST"): String = withContext(Dispatchers.IO) {
+    private suspend fun raw(path: String, body: String?, method: String = if (body == null) "GET" else "POST",
+                            connection: ServerConnection = settings.snapshot()): String = withContext(Dispatchers.IO) {
         val payload = body?.toRequestBody(JSON_TYPE)
-        val connection = settings.snapshot()
         val request = Request.Builder().url(url(path, connection)).tag(ServerConnection::class.java, connection)
             .method(method, payload).build()
         client.newCall(request).awaitBody { response ->
             val text = response.body.string()
-            if (!response.isSuccessful) throw ApiException(response.code, shortError(response.code, text))
+            if (!response.isSuccessful) {
+                val error = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+                val serverCode = (error?.get("code") as? JsonPrimitive)?.content
+                throw ApiException(response.code, shortError(response.code, text), serverCode)
+            }
             text
         }
     }
@@ -94,10 +99,10 @@ class MusikApi(
     }
 
     private suspend inline fun <reified T> get(path: String): T =
-        withContext(Dispatchers.Default) { json.decodeFromString(raw(path, null)) }
+        decodeApiJson(raw(path, null))
 
     private suspend inline fun <reified T> post(path: String, body: String = "{}"): T =
-        withContext(Dispatchers.Default) { json.decodeFromString(raw(path, body)) }
+        decodeApiJson(raw(path, body))
 
     suspend fun serverSettings(): ServerSettingsReply = get("/api/settings")
     suspend fun saveServerSettings(values: ServerValues): ServerSettingsReply =
@@ -227,20 +232,17 @@ class MusikApi(
         post("/api/playlists", """{"name":${quote(name)},"description":${quote(description)},"type":"manual"}""")
     suspend fun createSmartPlaylist(name: String, description: String, ruleJson: String): Playlist =
         post("/api/playlists", """{"name":${quote(name)},"description":${quote(description)},"type":"smart","rule_json":${quote(ruleJson)}}""")
-    suspend fun editSmartPlaylist(playlist: Playlist, name: String, description: String, ruleJson: String): Playlist = withContext(Dispatchers.Default) {
-        json.decodeFromString(raw("/api/playlists/${playlist.id}",
+    suspend fun editSmartPlaylist(playlist: Playlist, name: String, description: String, ruleJson: String): Playlist =
+        decodeApiJson(raw("/api/playlists/${playlist.id}",
             """{"name":${quote(name)},"description":${quote(description)},"type":"smart","rule_json":${quote(ruleJson)}}""", "PATCH"))
-    }
     suspend fun previewSmartPlaylist(ruleJson: String): SmartPlaylistPreview =
         post("/api/playlists/preview", """{"rule_json":${quote(ruleJson)}}""")
-    suspend fun editPlaylist(playlist: Playlist, name: String, description: String): Playlist = withContext(Dispatchers.Default) {
-        json.decodeFromString(raw("/api/playlists/${playlist.id}",
+    suspend fun editPlaylist(playlist: Playlist, name: String, description: String): Playlist =
+        decodeApiJson(raw("/api/playlists/${playlist.id}",
             """{"name":${quote(name)},"description":${quote(description)},"sort_mode":${quote(playlist.sortMode)},"allow_duplicates":${playlist.allowDuplicates}}""", "PATCH"))
-    }
     suspend fun deletePlaylist(id: Long) { raw("/api/playlists/$id?hard=1", null, "DELETE") }
-    suspend fun addPlaylistTrack(id: Long, trackId: Long) {
-        raw("/api/playlists/$id/tracks", """{"track_id":$trackId}""")
-    }
+    suspend fun addPlaylistTrack(id: Long, trackId: Long): String? =
+        post<PlaylistAddReply>("/api/playlists/$id/tracks", """{"track_id":$trackId}""").itemId?.takeIf { it.isNotBlank() }
     suspend fun removePlaylistTrack(id: Long, itemId: String) {
         val encoded = java.net.URLEncoder.encode(itemId, "UTF-8").replace("+", "%20")
         raw("/api/playlists/$id/tracks/$encoded", null, "DELETE")

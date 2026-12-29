@@ -96,6 +96,7 @@ class AppViewModel(
 
     init {
         bindConnection()
+        viewModelScope.launch { settings.connectionRevision.collect { syncConnection() } }
         viewModelScope.launch { favorites.state.collect { snapshot -> _state.update { it.copy(favoritesState = snapshot) } } }
         viewModelScope.launch { profile.state.collect { snapshot -> _state.update { it.copy(profileState = snapshot) } } }
         viewModelScope.launch {
@@ -158,7 +159,6 @@ class AppViewModel(
         store.mixes()?.let { mixes -> _state.update { it.copy(mixes = mixes.mixes, hint = mixes.hint) } }
         favorites.hydrate()
         playlists.hydrate()
-        _state.update { it.copy(cachedCollections = store.savedCollections().map { item -> item.key }.toSet()) }
         refreshCachedTracks()
     }
 
@@ -378,13 +378,16 @@ class AppViewModel(
             title = mix?.name?.ifBlank { null } ?: mix?.title ?: kind, loading = true)) }
         try {
             val playlist = mix?.playlistId?.takeIf { it > 0 }?.let { id ->
-                runCatching { store.playlist(id) }.getOrNull()
-                    ?: if (network.isOnline()) runCatching { api.playlist(id) }.getOrNull() else null
+                store.playlist(id) ?: if (network.isOnline()) {
+                    try { api.playlist(id).also { store.savePlaylist(it) } }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                } else null
             }
-            playlist?.let { store.savePlaylist(it) }
             val tracks = when {
                 playlist != null && playlist.tracks.isNotEmpty() -> playlist.tracks.map { it.asTrack() }
-                else -> store.collection(mixCacheKey(kind))?.tracks?.takeIf { it.isNotEmpty() } ?: mixTracks(kind, mix)
+                else -> store.collection(mixCacheKey(kind))?.tracks?.takeIf { it.isNotEmpty() }
+                    ?: if (network.isOnline()) mixTracks(kind, mix) else emptyList()
             }.filter { it.ready && it.key > 0 }
             if (_state.value.mixDetail.kind == kind) {
                 _state.update { it.copy(mixDetail = it.mixDetail.copy(playlist = playlist, tracks = tracks, loading = false,
@@ -410,7 +413,9 @@ class AppViewModel(
         val kind = detail.kind ?: return
         val playable = mixTracksOnDevice(detail.tracks, state.value.cachedTrackIds, state.value.offline)
         val start = playable.getOrNull(index) ?: return
-        if (detail.reordered || state.value.offline) playback.playTracks(playable, index, detail.title.ifBlank { kind }, mixCacheKey(kind))
+        // start_track_id у сервера имеет приоритет над индексом и выбирает первый дубль.
+        val repeated = (0 until index).any { playable[it].key == start.key }
+        if (detail.reordered || state.value.offline || repeated) playback.playTracks(playable, index, detail.title.ifBlank { kind }, mixCacheKey(kind))
         else playback.playMix(kind, index, start.key)
     }
 
@@ -480,7 +485,7 @@ class AppViewModel(
 
     fun cacheCurrentQueue() = cacheCollection(QUEUE_CACHE_KEY) {
         val player = playback.ui.value
-        val tracks = (listOfNotNull(player.current) + player.queue).filter { it.ready && it.key > 0 }.distinctBy { it.key }
+        val tracks = if (player.fixed) player.queue else listOfNotNull(player.current) + player.queue
         strings(R.string.queue_cache_save) to tracks
     }
 
@@ -490,6 +495,8 @@ class AppViewModel(
     }
 
     private fun cacheCollection(key: String, resolve: suspend () -> Pair<String, List<Track>>) = task("collection-cache") {
+        // Новая задача уже отменила предыдущую, даже если получение списка завершится ошибкой.
+        _state.update { it.copy(playlistCache = null) }
         if (!network.isOnline()) {
             _state.update { it.copy(message = strings(R.string.offline_need_server)) }
             return@task
@@ -497,14 +504,15 @@ class AppViewModel(
         if (!settings.cache.value.cacheMusic) settings.setCacheSettings(settings.cache.value.copy(cacheMusic = true))
         val (title, resolved) = resolve()
         val catalog = _state.value.tracks.associateBy { it.key }
-        val tracks = resolved.map { catalog[it.key] ?: it }.filter { it.ready && it.key > 0 }.distinctBy { it.key }
+        val ordered = resolved.filter { it.ready && it.key > 0 }.map { catalog[it.key] ?: it }.filter { it.ready }
+        val tracks = ordered.distinctBy { it.key }
         if (tracks.isEmpty()) {
             _state.update { it.copy(message = strings(R.string.playlist_cache_failed)) }
             return@task
         }
-        _state.update { it.copy(playlistCache = CollectionCacheProgress(key, 0, tracks.size)) }
         val upstream = AuthenticatedDataSourceFactory(api)
         val keep = tracks.map { api.url(it.streamPath) }.toSet()
+        _state.update { it.copy(playlistCache = CollectionCacheProgress(key, 0, tracks.size)) }
         try {
             audioCache.saveCollection(keep) {
                 tracks.forEachIndexed { index, track ->
@@ -513,24 +521,39 @@ class AppViewModel(
                     listOf(96, 640).forEach { width ->
                         val path = track.artworkPath
                         networkArtworkUrl(path, width)?.let { url ->
-                            runCatching { artworkCache.ensure(api.client, url, path, width) }
+                            try { artworkCache.ensure(api.client, url, path, width) }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { /* Обложка необязательна для офлайн-воспроизведения. */ }
                         }
                     }
                     _state.update { it.copy(playlistCache = CollectionCacheProgress(key, index + 1, tracks.size),
                         cachedTrackIds = it.cachedTrackIds + track.key) }
                 }
             }
-            store.saveCollection(CachedCollection(key, title, tracks))
+            store.saveCollection(CachedCollection(key, title, ordered))
             val limit = settings.cache.value.limitBytes
             if (limit > 0) audioCache.trimTo(limit, keep)
             refreshCachedTracks()
             _state.update { it.copy(playlistCache = CollectionCacheProgress(key, tracks.size, tracks.size, running = false),
                 message = strings(R.string.playlist_cache_done)) }
         } catch (e: CancellationException) {
-            _state.update { it.copy(playlistCache = null) }
+            if (taskIsCurrent("collection-cache")) _state.update { it.copy(playlistCache = null) }
+            trimIncompleteDownload()
             throw e
         } catch (e: Exception) {
-            _state.update { it.copy(playlistCache = null, message = e.userMessage(R.string.playlist_cache_failed)) }
+            trimIncompleteDownload()
+            if (taskIsCurrent("collection-cache")) {
+                _state.update { it.copy(playlistCache = null, message = e.userMessage(R.string.playlist_cache_failed)) }
+            }
+        }
+    }
+
+    private fun trimIncompleteDownload() {
+        val limit = settings.cache.value.limitBytes
+        if (limit <= 0) return
+        task("trim-incomplete") {
+            audioCache.trimTo(limit)
+            refreshCachedTracks()
         }
     }
 
@@ -562,7 +585,8 @@ class AppViewModel(
             val ids = withContext(Dispatchers.IO) {
                 cachedTrackIds(tracks, { api.url(it.streamPath) }, audioCache::isFullyCached)
             }
-            _state.update { it.copy(cachedTrackIds = ids, cachedCollections = collections.map { item -> item.key }.toSet()) }
+            val available = availableCollections(collections, ids)
+            _state.update { it.copy(cachedTrackIds = ids, cachedCollections = available) }
             if (network.isOnline()) prefetchArtwork(tracks.filter { it.key in ids } + snapshot.playlist?.tracks.orEmpty().map { it.asTrack() })
         }
     }

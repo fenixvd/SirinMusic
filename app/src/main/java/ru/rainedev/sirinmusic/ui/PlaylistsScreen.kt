@@ -70,7 +70,7 @@ fun PlaylistDetailScreen(state: AppState, player: PlayerUi, artworkUrl: (String?
     val reorder = rememberQueueReorderState()
     val shown = p?.tracks?.let { reorder.shown(it) }.orEmpty()
     val rowHeight = queueRowHeightPx()
-    val reorderable = p != null && p.type != "smart" && p.tracks.size > 1
+    val reorderable = p != null && p.editable && p.tracks.size > 1
     Box(Modifier.fillMaxSize()) {
     LazyColumn(contentPadding = contentPadding) {
         if (state.playlistLoading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -143,7 +143,10 @@ fun PlaylistDetailScreen(state: AppState, player: PlayerUi, artworkUrl: (String?
                         }
                     }) else null,
                     // Server indexes only resolved tracks. Imported unresolved rows cannot shift playback.
-                    onClick = { if (t.ready) onPlay(p.id, p.tracks.take(sourceIndex).count { it.trackId > 0 }, if (p.type == "smart") t.key else null) },
+                    onClick = {
+                        if (t.ready) onPlay(p.id, p.tracks.take(sourceIndex).count { it.trackId > 0 && !it.unresolved },
+                            if (p.type == "smart") t.key else null)
+                    },
                     onDragStart = { reorder.begin(index, p.tracks.size) },
                     onDrag = { reorder.drag(it, rowHeight) },
                     onDragEnd = { reorder.end()?.let { (from, to) -> onReorder(p, from, to) } },

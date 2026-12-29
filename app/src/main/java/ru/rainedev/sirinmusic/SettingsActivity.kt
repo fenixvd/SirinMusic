@@ -302,7 +302,9 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
                         try {
                             val draft = ServerConnection(url.trim().trimEnd('/'), token.trim(), app.settings.clientId)
                             MusikApi(draft).validateConnection()
-                            app.playback.stop(); app.settings.setConnection(draft.baseUrl, draft.token)
+                            app.playback.stopDeviceControl()
+                            app.playback.stop()
+                            app.settings.switchConnection(draft.baseUrl, draft.token)
                             snack.showSnackbar(strings(R.string.settings_activity_21))
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { error = e.userMessage(R.string.settings_activity_22) }

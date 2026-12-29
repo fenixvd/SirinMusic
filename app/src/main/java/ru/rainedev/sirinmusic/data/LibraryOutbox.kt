@@ -43,8 +43,26 @@ class LibraryOutbox(private val file: File, private val mutex: Mutex = Mutex()) 
         withContext(Dispatchers.IO) { read() }
     }
 
-    suspend fun acknowledge(mutation: LibraryMutation) = mutex.withLock {
-        withContext(Dispatchers.IO) { write(read().filterNot { it.operationId == mutation.operationId }) }
+    suspend fun acknowledge(mutation: LibraryMutation, addedId: String? = null) = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val remaining = read().filterNot { it.operationId == mutation.operationId }
+            if (mutation.type != "playlist_add" || mutation.itemId.isEmpty()) {
+                write(remaining)
+                return@withContext
+            }
+            // Если сервер пропустил дубликат, его локальная строка не существует на сервере.
+            write(remaining.mapNotNull { next ->
+                when {
+                    next.playlistId != mutation.playlistId -> next
+                    next.type == "playlist_remove" && next.itemId == mutation.itemId ->
+                        addedId?.let { next.copy(itemId = it) }
+                    next.type == "playlist_reorder" -> next.copy(itemIds = next.itemIds.mapNotNull {
+                        if (it == mutation.itemId) addedId else it
+                    })
+                    else -> next
+                }
+            })
+        }
     }
 
     suspend fun clear() = mutex.withLock { withContext(Dispatchers.IO) { file.delete() } }

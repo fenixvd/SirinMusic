@@ -74,6 +74,10 @@ class LocalLibraryStore(private val root: File) {
     suspend fun savePlaylists(value: List<Playlist>) = write("playlists.json", PlaylistsRecord(value))
 
     suspend fun playlist(id: Long): Playlist? = read("playlist-$id.json")
+    suspend fun removePlaylist(id: Long, remaining: List<Playlist>) = inProfile {
+        resolve("playlist-$id.json").delete()
+        writeUnlocked("playlists.json", PlaylistsRecord(remaining))
+    }
     suspend fun savedPlaylists(): List<Playlist> = inProfile {
         listFiles().orEmpty()
             .filter { it.name.startsWith("playlist-") && it.name.endsWith(".json") }

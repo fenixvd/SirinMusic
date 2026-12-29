@@ -36,4 +36,13 @@ class OfflineLibraryTest {
         val start = RadioStart(current = cached, queue = listOf(cached, remote), tracks = listOf(remote))
         assertEquals(listOf(1L, 2L), tracksFromRadio(start).map { it.key })
     }
+
+    @Test fun fixedMixPreservesDuplicatesAndDisappearsWhenCacheIsCleared() {
+        val tracks = listOf(cached, remote, cached)
+        val start = RadioStart(current = remote, index = 1, queue = listOf(cached), tracks = tracks, fixed = true)
+        assertEquals(tracks, tracksFromRadio(start))
+        val collections = listOf(CachedCollection("mix", tracks = tracks))
+        assertEquals(setOf("mix"), availableCollections(collections, setOf(1L)))
+        assertTrue(availableCollections(collections, emptySet()).isEmpty())
+    }
 }

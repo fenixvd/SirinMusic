@@ -1,6 +1,7 @@
 package ru.rainedev.sirinmusic.playback
 
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -9,6 +10,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import ru.rainedev.sirinmusic.data.PlaybackState
+import ru.rainedev.sirinmusic.data.ApiException
+import ru.rainedev.sirinmusic.data.MusikApi
 import ru.rainedev.sirinmusic.data.apiJson
 import ru.rainedev.sirinmusic.data.atomicWrite
 
@@ -23,6 +26,13 @@ data class PlaybackEventRecord(
     val listenedSec: Double = 0.0,
     val eventId: String,
     val reason: String? = null,
+) {
+    suspend fun send(client: MusikApi) = client.event(type, trackId, sessionId, impressionId,
+        positionSec, durationSec, listenedSec, eventId, reason)
+}
+
+internal fun PlaybackCloseEvent.toRecord() = PlaybackEventRecord(
+    type, trackId, sessionId, impressionId, position, duration, listened, id, reason,
 )
 
 @Serializable
@@ -40,7 +50,7 @@ class PlaybackOutbox(private val file: File, private val mutex: Mutex = Mutex())
     suspend fun enqueue(event: PlaybackEventRecord) = mutex.withLock {
         withContext(Dispatchers.IO) {
             val state = read()
-            write(state.copy(events = state.events + event))
+            if (state.events.none { it.eventId == event.eventId }) write(state.copy(events = state.events + event))
         }
     }
 
@@ -53,6 +63,29 @@ class PlaybackOutbox(private val file: File, private val mutex: Mutex = Mutex())
 
     suspend fun snapshot(): PlaybackOutboxState = mutex.withLock {
         withContext(Dispatchers.IO) { read() }
+    }
+
+    suspend fun flushEvents(send: suspend (PlaybackEventRecord) -> Unit) {
+        val processed = mutableSetOf<String>()
+        for (event in snapshot().events) {
+            try {
+                send(event)
+            } catch (e: ApiException) {
+                // Обычный 404 от прокси не означает, что сессия потеряна.
+                if (e.code != 404 || e.serverCode != "session_not_found") break
+            } catch (_: IOException) { break }
+            processed += event.eventId
+        }
+        if (processed.isNotEmpty()) acknowledge(processed, null)
+    }
+
+    /** Вызывается под syncMutex после более свежей записи на сервер. */
+    suspend fun discardSavedState() = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            if (!file.isFile) return@withContext
+            val current = read()
+            if (current.playback != null) write(current.copy(playback = null))
+        }
     }
 
     suspend fun acknowledge(sent: Set<String>, savedRevision: Long?) = mutex.withLock {

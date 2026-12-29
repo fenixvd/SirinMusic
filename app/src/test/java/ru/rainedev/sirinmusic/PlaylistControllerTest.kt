@@ -13,6 +13,50 @@ import ru.rainedev.sirinmusic.data.PlaylistRepository
 import java.io.File
 
 class PlaylistControllerTest : LocalizedTest() {
+    @Test fun offlineDuplicatesUseServerItemIdsForReorderAndRemoveAfterRestart() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("sirin-duplicates").toFile()
+        try {
+            val store = LocalLibraryStore(root)
+            val queue = LibraryOutbox(File(root, "pending.json"))
+            val repo = Repository()
+            store.savePlaylist(Playlist(id = 1, allowDuplicates = true))
+            val local = PlaylistController(this, repo, store, queue, { false }) {
+                assertEquals(strings(R.string.app_view_model_23), it)
+            }
+            repeat(2) { local.add(1, 7)!!.join() }
+            val playlist = store.playlist(1)!!
+            local.reorder(playlist, 1, 0)!!.join()
+            local.remove(1, playlist.tracks.first().itemId)!!.join()
+            coroutineScope {
+                PlaylistController(this, repo, store, queue) { fail(it) }.flushOutbox()
+            }
+            assertEquals(listOf("server-2", "server-1"), repo.reordered)
+            assertEquals("server-1", repo.removed)
+            assertTrue(queue.scoped(store).pending().isEmpty())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun unreachableServerKeepsLocalEditsEvenWhenWifiIsConnected() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("sirin-unreachable").toFile()
+        try {
+            val store = LocalLibraryStore(root)
+            val queue = LibraryOutbox(File(root, "pending.json"))
+            val repo = Repository()
+            store.savePlaylist(Playlist(id = 1))
+            repo.beforeWrite = { throw java.io.IOException("offline") }
+            val controller = PlaylistController(this, repo, store, queue) {
+                assertEquals(strings(R.string.app_view_model_23), it)
+            }
+            controller.add(1, 7)!!.join()
+            controller.open(1).join()
+            assertEquals(7L, controller.state.value.playlist!!.tracks.single().trackId)
+            controller.delete(1)!!.join()
+            controller.load().join()
+            assertTrue(controller.state.value.playlists.isEmpty())
+            assertNull(store.playlist(1))
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun rejectedDeleteIsNotRetriedAfterReconnect() = runBlocking {
         val root = java.nio.file.Files.createTempDirectory("sirin-playlist").toFile()
         try {
@@ -133,8 +177,9 @@ class PlaylistControllerTest : LocalizedTest() {
                 .also { saved -> rows = rows.map { if (it.id == saved.id) saved else it } }
         }
         override suspend fun delete(id: Long) { beforeWrite(); writes++; rows = rows.filterNot { it.id == id } }
-        override suspend fun add(id: Long, trackId: Long) { beforeWrite(); writes++ }
-        override suspend fun remove(id: Long, itemId: String) { beforeWrite(); writes++ }
+        var removed = ""
+        override suspend fun add(id: Long, trackId: Long): String { beforeWrite(); return "server-${++writes}" }
+        override suspend fun remove(id: Long, itemId: String) { beforeWrite(); writes++; removed = itemId }
         override suspend fun reorder(id: Long, itemIds: List<String>): Playlist {
             beforeWrite(); writes++; reordered = itemIds
             return rows.first { it.id == id }
