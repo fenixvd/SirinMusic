@@ -3,6 +3,9 @@ package ru.rainedev.sirinmusic
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import ru.rainedev.sirinmusic.data.*
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 internal data class ContextSession(val id: String, val contextIds: List<String>)
 
@@ -18,8 +21,17 @@ internal class ProfileController(
     val state = _state.asStateFlow()
     private suspend fun current(key: String) = jobs.isCurrent(key, currentCoroutineContext()[Job])
 
+    private var lastSuccess: TimeMark? = null
+
+    fun needsRefresh(): Boolean {
+        if (jobs.isActive("load")) return false
+        val success = lastSuccess ?: return true
+        return state.value.errors.isNotEmpty() || success.elapsedNow() >= 60.seconds
+    }
+
     fun load(): Job = jobs.launch("load") {
         listOf(loadTaste(), loadWeekly(), loadPolicy(), loadContexts(), loadRules(), loadShares()).joinAll()
+        if (state.value.errors.isEmpty()) lastSuccess = TimeSource.Monotonic.markNow()
     }
     private fun loadTaste() = read("taste", repository::profile) { s, v -> s.copy(profile = v) }
     private fun loadWeekly() = read("weekly", repository::weekly) { s, v -> s.copy(weekly = v) }
@@ -123,5 +135,5 @@ internal class ProfileController(
             } finally { if (current("write:$key")) _state.update { it.copy(busy = it.busy - key) } }
         }
     }
-    fun reset() { jobs.cancelAll(); _state.value = ProfileState() }
+    fun reset() { jobs.cancelAll(); lastSuccess = null; _state.value = ProfileState() }
 }

@@ -73,7 +73,7 @@ internal fun ProfileDetails(
             Button(onClick = { onExplore(lower.toDouble(), upper.toDouble()) }, enabled = !saving) {
                 Icon(Icons.Rounded.Save, null); Spacer(Modifier.width(8.dp)); Text(if (saving) strings(R.string.profile_details_7) else strings(R.string.account_activity_58))
             }
-        } else if (!state.profileLoading && "taste" !in state.profileErrors) Text(strings(R.string.profile_details_8))
+        } else if ("taste" !in state.profileState.loading && "taste" !in state.profileErrors) Text(strings(R.string.profile_details_8))
         if (!profile?.topArtists.isNullOrEmpty()) {
             Text(strings(R.string.profile_details_9), style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -87,6 +87,7 @@ internal fun ProfileDetails(
     }
     ProfileSection(strings(R.string.profile_details_10), Icons.Rounded.Insights) {
         ProfileError(state, "weekly")
+        if ("weekly" in state.profileState.loading && state.weekly == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.weekly?.let { weekly ->
             Text(strings(R.string.profile_details_13, weekly.windowDays?.let { dayCount(it) } ?: strings(R.string.profile_details_12)))
             weekly.overall?.let { metrics ->
@@ -113,6 +114,7 @@ internal fun ProfileDetails(
             }
         }
         ProfileError(state, "policy")
+        if ("policy" in state.profileState.loading && state.recommendations == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.recommendations?.lastPolicy?.policy?.let { policy ->
             policy.exploreShare?.let { share ->
                 Text(strings(R.string.profile_details_26, percent(share)))
@@ -132,7 +134,8 @@ internal fun ProfileDetails(
     ProfileSection(strings(R.string.profile_details_29), Icons.Rounded.AutoAwesome) {
         Text(strings(R.string.profile_details_30))
         ProfileError(state, "contexts")
-        if (state.contexts.isEmpty() && "contexts" !in state.profileErrors && !state.profileLoading)
+        if (state.contexts.isEmpty() && "contexts" in state.profileState.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (state.contexts.isEmpty() && "contexts" !in state.profileErrors)
             Text(strings(R.string.profile_details_31))
         if (!hasSession && state.contexts.isNotEmpty()) Text(strings(R.string.profile_details_32), style = MaterialTheme.typography.bodySmall)
         state.contexts.forEach { context ->
@@ -178,7 +181,8 @@ internal fun ProfileDetails(
     ProfileSection(strings(R.string.profile_details_38), Icons.Rounded.VisibilityOff) {
         Text(strings(R.string.profile_details_39))
         ProfileError(state, "rules")
-        if (state.rules.isEmpty() && "rules" !in state.profileErrors && !state.profileLoading) Text(strings(R.string.profile_details_40))
+        if (state.rules.isEmpty() && "rules" in state.profileState.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (state.rules.isEmpty() && "rules" !in state.profileErrors) Text(strings(R.string.profile_details_40))
         state.rules.forEach { rule ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -197,7 +201,8 @@ internal fun ProfileDetails(
     ProfileSection(strings(R.string.profile_details_46), Icons.Rounded.Share) {
         Text(strings(R.string.profile_details_47))
         ProfileError(state, "shares")
-        if (state.shares.isEmpty() && "shares" !in state.profileErrors && !state.profileLoading) Text(strings(R.string.profile_details_48))
+        if (state.shares.isEmpty() && "shares" in state.profileState.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (state.shares.isEmpty() && "shares" !in state.profileErrors) Text(strings(R.string.profile_details_48))
         state.shares.forEach { share ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(share.name, style = MaterialTheme.typography.titleMedium)

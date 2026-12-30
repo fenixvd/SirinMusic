@@ -288,6 +288,10 @@ class AppViewModel(
         }
     }
     fun loadLibrary() = refreshContent()
+    fun openProfile() {
+        if (profile.needsRefresh()) loadProfile()
+    }
+
     fun loadProfile() {
         profile.load()
         task("profile-health") {

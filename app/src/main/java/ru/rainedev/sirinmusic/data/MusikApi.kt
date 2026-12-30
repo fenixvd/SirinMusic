@@ -65,7 +65,7 @@ class MusikApi(
 
     fun url(path: String): String = url(path, settings.snapshot())
 
-    private fun url(path: String, connection: ServerConnection): String {
+    internal fun url(path: String, connection: ServerConnection): String {
         val base = connection.baseUrl.toHttpUrlOrNull() ?: throw IllegalArgumentException(strings(R.string.musik_api_1))
         val target = if (path.startsWith("/")) (connection.baseUrl + path).toHttpUrlOrNull()
             else path.toHttpUrlOrNull()

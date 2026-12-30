@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 internal class TaskJobs(private val scope: CoroutineScope) {
     private val jobs = mutableMapOf<String, Job>()
     val size: Int get() = jobs.size
+    fun isActive(key: String) = jobs[key]?.isActive == true
     fun isCurrent(key: String, job: Job?): Boolean = job != null && jobs[key] === job
 
     fun launchIfIdle(key: String, block: suspend CoroutineScope.() -> Unit): Job =

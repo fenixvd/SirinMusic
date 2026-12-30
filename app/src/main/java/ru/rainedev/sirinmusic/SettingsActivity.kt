@@ -56,6 +56,7 @@ class SettingsActivity : ru.rainedev.sirinmusic.SirinActivity() {
 private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> Unit) {
     val activity = checkNotNull(androidx.activity.compose.LocalActivity.current) as SettingsActivity
     var pageName by rememberSaveable { mutableStateOf<String?>(null) }
+    var showMusicCache by rememberSaveable { mutableStateOf(false) }
     val page = pageName?.let { SettingsPage.valueOf(it) }
     var url by rememberSaveable { mutableStateOf(app.settings.baseUrl) }
     // Secret stays out of savedInstanceState and screenshots until explicitly revealed.
@@ -83,6 +84,10 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
     val cacheSettings by app.settings.cache.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
+    if (showMusicCache) {
+        MusicCacheScreen(app) { showMusicCache = false }
+        return
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val wide = maxWidth >= 840.dp
     BackHandler(enabled = !wide && page != null) { pageName = null }
@@ -266,6 +271,8 @@ private fun SettingsScreen(app: SirinApp, appearance: Appearance, onBack: () -> 
                 if (cacheSettings.limitBytes == 0L) strings(R.string.settings_caching_unlimited)
                 else android.text.format.Formatter.formatShortFileSize(app, cacheSettings.limitBytes)))
             Text(strings(R.string.settings_activity_27), style = MaterialTheme.typography.bodySmall)
+            Button(enabled = !clearingAudio, onClick = { showMusicCache = true },
+                modifier = Modifier.padding(top = 12.dp)) { Text(strings(R.string.music_cache_title)) }
             OutlinedButton(enabled = !clearingAudio, onClick = {
                 clearingAudio = true
                 scope.launch {

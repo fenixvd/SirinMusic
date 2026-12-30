@@ -608,4 +608,22 @@
     <string name="mix_detail_missing">Не удалось открыть подборку</string>
     <string name="mix_detail_empty">В этой подборке пока нет треков</string>
     <string name="mix_detail_title">Подборка</string>
+    <string name="music_cache_title">Музыка в кеше</string>
+    <string name="music_cache_unknown">Трек №%1$d</string>
+    <string name="music_cache_total">Треков: %1$d · %2$s</string>
+    <string name="music_cache_selection">Выбрано: %1$d · %2$s</string>
+    <string name="music_cache_search">Название или исполнитель</string>
+    <string name="music_cache_refresh">Обновить список</string>
+    <string name="music_cache_empty">В кеше пока нет музыки</string>
+    <string name="music_cache_no_matches">Ничего не найдено</string>
+    <string name="music_cache_playing">Сейчас в плеере</string>
+    <string name="music_cache_downloading">Загружается</string>
+    <string name="music_cache_partial">Загружен частично</string>
+    <string name="music_cache_pinned">Закреплён для офлайна</string>
+    <string name="music_cache_complete">Доступен офлайн</string>
+    <string name="music_cache_delete">Удалить</string>
+    <string name="music_cache_confirm">Удалить из кеша?</string>
+    <string name="music_cache_explanation">Треки останутся в медиатеке и плейлистах. Для прослушивания без сети их понадобится скачать заново.</string>
+    <string name="music_cache_removed">Удалено из кеша: %1$d из %2$d</string>
+    <string name="music_cache_error">Не удалось обновить кеш. Обновите список и попробуйте снова.</string>
 </resources>

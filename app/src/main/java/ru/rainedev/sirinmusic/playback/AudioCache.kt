@@ -85,11 +85,37 @@ class AudioCache(context: Context) {
         }
     }
 
-    suspend fun clear() = mutex.withLock {
+    data class Entry(
+        val key: String, val bytes: Long, val complete: Boolean,
+        val pinned: Boolean, val playing: Boolean, val downloading: Boolean,
+    ) {
+        val removable get() = !playing && !downloading
+    }
+
+    suspend fun entries(): List<Entry> = withContext(Dispatchers.IO) {
+        cache.keys.mapNotNull { key ->
+            val size = cache.getCachedSpans(key).sumOf { it.length }
+            if (size == 0L) null else Entry(key, size, isFullyCached(key),
+                key in pinned, key == playingKey, key in downloading)
+        }.sortedByDescending { it.bytes }
+    }
+
+    suspend fun clear() = remove(null)
+
+    /** null — очистка всего кеша. Состояние плеера могло измениться после выбора. */
+    suspend fun remove(keys: Set<String>?): Int = mutex.withLock {
         withContext(Dispatchers.IO) {
-            cache.keys.filterNot { it == playingKey || it in downloading }.forEach { cache.removeResource(it) }
-            pinned.clear()
-            pinsFile.delete()
+            val removed = mutableSetOf<String>()
+            for (key in keys ?: (cache.keys + pinned)) {
+                if (key == playingKey || key in downloading) continue
+                cache.removeResource(key)
+                if (cache.getCachedSpans(key).isEmpty()) removed.add(key)
+            }
+            if (removed.any { it in pinned }) {
+                pinsFile.atomicWrite((pinned - removed).joinToString("\n"))
+                pinned.removeAll(removed)
+            }
+            removed.size
         }
     }
 

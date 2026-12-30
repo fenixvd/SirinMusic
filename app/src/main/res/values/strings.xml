@@ -609,4 +609,22 @@
     <string name="mix_detail_missing">Could not open this mix</string>
     <string name="mix_detail_empty">This mix has no tracks yet</string>
     <string name="mix_detail_title">Mix</string>
+    <string name="music_cache_title">Cached music</string>
+    <string name="music_cache_unknown">Track #%1$d</string>
+    <string name="music_cache_total">Tracks: %1$d · %2$s</string>
+    <string name="music_cache_selection">Selected: %1$d · %2$s</string>
+    <string name="music_cache_search">Title or artist</string>
+    <string name="music_cache_refresh">Refresh list</string>
+    <string name="music_cache_empty">No music cached yet</string>
+    <string name="music_cache_no_matches">No matches found</string>
+    <string name="music_cache_playing">In the player</string>
+    <string name="music_cache_downloading">Downloading</string>
+    <string name="music_cache_partial">Partially cached</string>
+    <string name="music_cache_pinned">Pinned for offline use</string>
+    <string name="music_cache_complete">Available offline</string>
+    <string name="music_cache_delete">Remove</string>
+    <string name="music_cache_confirm">Remove from cache?</string>
+    <string name="music_cache_explanation">Tracks will stay in your library and playlists. Download them again to listen offline.</string>
+    <string name="music_cache_removed">Removed from cache: %1$d of %2$d</string>
+    <string name="music_cache_error">Could not update the cache. Refresh the list and try again.</string>
 </resources>

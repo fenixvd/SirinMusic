@@ -299,7 +299,7 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                     composable("lyrics") { LyricsScreen(app.api, player, vm.playback::seekTo, padding,
                         connectionKey = vm.savedUrl + "|" + vm.savedToken, store = app.libraryStore) }
                     composable("profile") {
-                        LaunchedEffect(Unit) { vm.loadProfile() }
+                        LaunchedEffect(Unit) { vm.openProfile() }
                         ProfileScreen(vm.savedUrl, state.serverTracks, state.serverVersion, player.maturity, state.profile,
                             state.favorites.size, vm::loadProfile, { vm.logout() }, padding,
                             onFavorites = { nav.navigate("favorites") }, state = state,

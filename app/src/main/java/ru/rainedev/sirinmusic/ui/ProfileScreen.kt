@@ -48,7 +48,7 @@ fun ProfileScreen(
                     style = MaterialTheme.typography.bodyMedium)
             }
         }
-        if (state.profileLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if ("taste" in state.profileState.loading && profile == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         ProfileError(state, "taste")
         Text(strings(R.string.profile_screen_6), style = MaterialTheme.typography.titleLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

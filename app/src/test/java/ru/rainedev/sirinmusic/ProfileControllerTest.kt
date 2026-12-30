@@ -40,6 +40,26 @@ class ProfileControllerTest : LocalizedTest() {
         val applied = mutableListOf<Pair<String, List<String>>>()
         val controller = ProfileController(scope, repo, { session }, { id, ids -> applied.add(id to ids) }, messages::add)
     }
+    @Test fun slowWeeklyRequestDoesNotRestartProfileWhenReopening() = runBlocking {
+        val h = Harness(this)
+        val gate = CompletableDeferred<Unit>()
+        var reads = 0
+        h.repo.taste = { reads++; Profile() }
+        h.repo.weekly = { gate.await(); WeeklyMetrics() }
+        val first = h.controller.load()
+        yield(); yield()
+        assertEquals(setOf("weekly"), h.controller.state.value.loading)
+        assertFalse(h.controller.needsRefresh())
+        gate.complete(Unit)
+        first.join()
+        assertFalse(h.controller.needsRefresh())
+        assertEquals(1, reads)
+        h.controller.load().join()
+        assertEquals(2, reads)
+        h.controller.reset()
+        assertTrue(h.controller.needsRefresh())
+    }
+
     @Test fun sectionsLoadIndependentlyAndKeepOtherDataWhenOneFails() = runBlocking {
         val h = Harness(this)
         val gate = CompletableDeferred<Unit>()
