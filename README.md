@@ -147,7 +147,7 @@ Sirin не отправляет данные аналитикам: музыка�
 
 ## Сборка
 
-Нужны JDK 21 для Gradle, JDK 17 для компиляции, Android SDK Platform 37 и Build Tools 37.0.0. Конфигурация Gradle позволяет загрузить нужные JDK. Target SDK — Android 16 / API 36, минимальная версия — API 27.
+Установи JDK 21, Android SDK Platform 37.0 и Build Tools 37.0.0. Gradle и компиляторы используют один JDK 21, целевая версия байткода — 17. Автозагрузка JDK отключена. Target SDK — Android 16 / API 36, минимальная версия — API 27.
 
 Укажи путь к SDK в `ANDROID_HOME` или в локальном, исключённом из Git файле `local.properties` через `sdk.dir`.
 

@@ -1,6 +1,6 @@
 # Сборка Sirin Music для F-Droid
 
-В версии 2.0.2 APK обновлён под требования F-Droid. Отключён зашифрованный блок Google Play со сведениями о зависимостях, убрана автоматическая загрузка JDK через Foojay. Версия записана в исходниках и одинакова для локальной сборки и GitHub Actions.
+Для F-Droid используется тот же APK, что и в GitHub Releases. Зашифрованный блок Google Play со сведениями о зависимостях отключён. Версия записана в исходниках и одинакова для локальной сборки и GitHub Actions.
 
 Автор в метаданных — **RaineDev**, пакет приложения — `ru.rainedev.sirinmusic`.
 
@@ -12,11 +12,11 @@
 | `fastlane/metadata/android/en-US/` | Английское описание и история изменений |
 | `fdroid/ru.rainedev.sirinmusic.yml` | Рецепт сборки для F-Droid |
 
-В `fastlane` лежат обычные текстовые файлы и изображения; устанавливать Fastlane для их чтения не нужно. Файл `changelogs/5.txt` относится к коду версии `5`.
+В `fastlane` лежат обычные текстовые файлы и изображения; устанавливать Fastlane для их чтения не нужно. Файл `changelogs/12.txt` относится к версии 2.5.0 с кодом `12`.
 
 ## Инструменты сборки
 
-Нужны JDK 21 для Gradle, JDK 17 для компиляции, Android SDK Platform 37.0 и Build Tools 37.0.0. Версии Gradle, Android Gradle Plugin и библиотек закреплены в исходниках.
+Нужны JDK 21, Android SDK Platform 37.0 и Build Tools 37.0.0. Gradle и компиляторы используют один JDK 21. Для Java и Kotlin задана целевая версия байткода 17. Автозагрузка JDK отключена. Рецепт использует JDK из образа F-Droid без дополнительных репозиториев и команд `sudo`.
 
 Без переменных ключа подписи команда создаёт неподписанный APK:
 
@@ -33,7 +33,7 @@
 Воспроизводимость означает, что независимая сборка тех же исходников даёт одинаковый APK. Для проверки берётся официальный APK и неподписанная сборка из того же тега:
 
 ```sh
-apksigcopier compare --unsigned SirinMusic-2.0.2.apk app-release-unsigned.apk
+apksigcopier compare --unsigned SirinMusic-2.5.0.apk app-release-unsigned.apk
 ```
 
 Команда переносит подпись официального APK на пересобранный и проверяет её. Так проверяется совпадение всего APK, включая структуру ZIP. Сравнение только распакованных файлов не даёт такой проверки.
@@ -42,13 +42,13 @@ apksigcopier compare --unsigned SirinMusic-2.0.2.apk app-release-unsigned.apk
 
 ## Проверка рецепта
 
-В репозитории [fdroiddata](https://gitlab.com/fdroid/fdroiddata) файл рецепта размещается в `metadata/ru.rainedev.sirinmusic.yml`. Описание и изображения берутся из исходников приложения.
+В репозитории [fdroiddata](https://gitlab.com/fdroid/fdroiddata) файл рецепта размещается в `metadata/ru.rainedev.sirinmusic.yml`. После публикации тега в поле `commit` указывается полный хеш коммита из `git rev-parse 'v2.5.0^{commit}'`. Описание и изображения берутся из исходников приложения.
 
 ```sh
 fdroid rewritemeta ru.rainedev.sirinmusic
 fdroid lint ru.rainedev.sirinmusic
 fdroid checkupdates --allow-dirty ru.rainedev.sirinmusic
-fdroid build --server ru.rainedev.sirinmusic:5
+fdroid build --server ru.rainedev.sirinmusic:12
 ```
 
 `fdroid lint` проверяет метаданные. Сборка в окружении F-Droid отдельно проверяет рецепт, доступность инструментов и совпадение с официальным APK.

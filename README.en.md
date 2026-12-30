@@ -147,7 +147,7 @@ Sirin sends nothing to analytics: your listening history lives on your server, t
 
 ## Build
 
-Requires JDK 21 for Gradle, JDK 17 for compilation, Android SDK Platform 37 and Build Tools 37.0.0. The Gradle configuration can provision the required JDKs. Target SDK — Android 16 / API 36, minimum — API 27.
+Install JDK 21, Android SDK Platform 37.0 and Build Tools 37.0.0. Gradle and the compilers use the same JDK 21 and target Java 17 bytecode. Automatic JDK downloads are disabled. Target SDK — Android 16 / API 36, minimum — API 27.
 
 Point the SDK path in `ANDROID_HOME` or in a local, Git-excluded `local.properties` file via `sdk.dir`.
 
