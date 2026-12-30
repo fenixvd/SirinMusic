@@ -1,0 +1,3 @@
+Save playlists, mixes and your queue for offline listening. Open Settings → Storage → Cached music to find tracks, check their size and remove selected copies.
+Drag tracks to reorder your queue. You can now control playback via MCP.
+Fixed a crash when the music cache reached its limit. Improved syncing after reconnecting, back gestures, profile loading and notification artwork.
