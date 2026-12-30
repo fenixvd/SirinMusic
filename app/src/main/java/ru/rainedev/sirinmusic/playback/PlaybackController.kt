@@ -706,17 +706,23 @@ class PlaybackController(
 
     private fun mediaItem(track: Track): MediaItem {
         require(track.key > 0 && track.ready) { strings(R.string.playback_controller_3) }
+        val connection = settings.snapshot()
+        val artwork = try {
+            val uri = android.net.Uri.parse(api.url(track.artworkPath, connection))
+            if (uri.getQueryParameter("w") == null) uri.buildUpon().appendQueryParameter("w", "640").build() else uri
+        } catch (_: IllegalArgumentException) {
+            // Неверная ссылка на обложку не должна мешать воспроизведению.
+            null
+        }
         // Метаданные нужны не для UI, а для экрана блокировки и шторки.
         val metadata = MediaMetadata.Builder()
             .setTitle(track.title.orEmpty())
             .setArtist(track.artist.orEmpty())
             .setAlbumTitle(track.album.orEmpty())
-            .setArtworkUri(android.net.Uri.parse(
-                artworkCache.localUrl(track.artworkPath, 640) ?: api.url(track.artworkPath)
-            ))
+            .setArtworkUri(artwork)
             .build()
         return MediaItem.Builder()
-            .setUri(api.url(track.streamPath))
+            .setUri(api.url(track.streamPath, connection))
             .setMediaId(track.key.toString())
             .setMediaMetadata(metadata)
             .build()

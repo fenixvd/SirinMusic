@@ -90,9 +90,9 @@ class AppViewModel(
             loadArtistPhotos(); loadMixes(); loadFavorites(); loadPlaylists()
         },
     )
-    private var connection = settings.snapshot()
-    val savedUrl get() = settings.baseUrl
-    val savedToken get() = settings.token
+    @Volatile private var connection = settings.snapshot()
+    val savedUrl get() = connection.baseUrl
+    val savedToken get() = connection.token
 
     init {
         bindConnection()
@@ -580,18 +580,28 @@ class AppViewModel(
     private var cacheScan: Job? = null
     fun refreshCachedTracks() {
         cacheScan?.cancel()
+        val bound = connection
+        val snapshot = _state.value
         cacheScan = viewModelScope.launch {
-            val snapshot = _state.value
-            val playlistTracks = (snapshot.playlist?.tracks.orEmpty() + store.savedPlaylists().flatMap { it.tracks })
-                .map { it.asTrack() }
-            val collections = store.savedCollections()
-            val tracks = snapshot.tracks + snapshot.favorites + playlistTracks + collections.flatMap { it.tracks }
-            val ids = withContext(Dispatchers.IO) {
-                cachedTrackIds(tracks, { api.url(it.streamPath) }, audioCache::isFullyCached)
+            val (ids, available, covers) = withContext(Dispatchers.IO) {
+                val current = snapshot.playlist?.tracks.orEmpty().map { it.asTrack() }
+                val playlists = store.savedPlaylists()
+                val collections = store.savedCollections()
+                val tracks = buildList {
+                    addAll(snapshot.tracks)
+                    addAll(snapshot.favorites)
+                    addAll(current)
+                    playlists.forEach { playlist -> playlist.tracks.mapTo(this) { it.asTrack() } }
+                    collections.forEach { addAll(it.tracks) }
+                }
+                val cached = cachedTrackIds(tracks, {
+                    ensureActive()
+                    api.url(it.streamPath, bound)
+                }, audioCache::isFullyCached)
+                Triple(cached, availableCollections(collections, cached), tracks.filter { it.key in cached } + current)
             }
-            val available = availableCollections(collections, ids)
             _state.update { it.copy(cachedTrackIds = ids, cachedCollections = available) }
-            if (network.isOnline()) prefetchArtwork(tracks.filter { it.key in ids } + snapshot.playlist?.tracks.orEmpty().map { it.asTrack() })
+            if (network.online.value) prefetchArtwork(covers)
         }
     }
 
@@ -614,13 +624,20 @@ class AppViewModel(
     }
 
     private fun networkArtworkUrl(path: String?, width: Int): String? = path?.let {
-        runCatching { api.url(it) + (if (it.contains('?')) "&" else "?") + "w=$width" }.getOrNull()
+        runCatching { api.url(it, connection) + (if (it.contains('?')) "&" else "?") + "w=$width" }.getOrNull()
     }
+
+    // Повторная отрисовка строк и мини-плеера не должна проверять файлы на каждом тике.
+    private data class CoverKey(val path: String, val width: Int, val offline: Boolean, val profile: String, val revision: Long)
+    private val coverUrls = android.util.LruCache<CoverKey, String>(256)
 
     fun artworkUrl(path: String?, width: Int): String? {
         if (path.isNullOrBlank()) return null
-        artworkCache.localUrl(path, width, allowFallback = !network.isOnline())?.let { return it }
-        return networkArtworkUrl(path, width)
+        val key = CoverKey(path, width, !network.online.value, store.profileKey, artworkCache.revision)
+        coverUrls.get(key)?.let { return it }
+        val url = artworkCache.localUrl(path, width, allowFallback = key.offline) ?: networkArtworkUrl(path, width)
+        if (url != null) coverUrls.put(key, url)
+        return url
     }
 
     class Factory(private val app: SirinApp) : ViewModelProvider.Factory {

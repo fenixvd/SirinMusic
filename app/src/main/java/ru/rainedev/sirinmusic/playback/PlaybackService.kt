@@ -40,7 +40,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val app = application as SirinApp
 
-        val bitmaps = CoilBitmapLoader(this, serviceScope)
+        val bitmaps = CoilBitmapLoader(this, serviceScope, app.artworkCache)
 
         // UI управляет плеером напрямую, без MediaController. Поэтому onGetSession
         // при запуске не вызывается: регистрируем сессию для уведомления явно.

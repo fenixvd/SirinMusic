@@ -7,6 +7,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.animation.EnterTransition
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
@@ -27,6 +29,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import androidx.navigation.compose.*
@@ -34,6 +39,17 @@ import ru.rainedev.sirinmusic.playback.PlayerUi
 import ru.rainedev.sirinmusic.data.ConnectLink
 import ru.rainedev.sirinmusic.ui.*
 import ru.rainedev.sirinmusic.ui.theme.SirinMusicTheme
+
+// При интерактивном возврате предыдущий экран уже отрисован под уходящим.
+private fun NavGraphBuilder.screen(
+    route: String,
+    arguments: List<NamedNavArgument> = emptyList(),
+    content: @Composable (NavBackStackEntry) -> Unit,
+) {
+    composable(route, arguments = arguments) { entry ->
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content(entry) }
+    }
+}
 
 class MainActivity : ru.rainedev.sirinmusic.SirinActivity() {
     // Same instance as viewModel() in SirinContent (same owner and default key).
@@ -226,8 +242,10 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                     exitTransition = { with(density) { screenExit(initialState.routeKey(), targetState.routeKey(), popping = false) } },
                     popEnterTransition = { with(density) { screenEnter(initialState.routeKey(), targetState.routeKey(), popping = true) } },
                     popExitTransition = { with(density) { screenExit(initialState.routeKey(), targetState.routeKey(), popping = true) } },
+                    predictivePopEnterTransition = { EnterTransition.None },
+                    predictivePopExitTransition = { edge -> swipeBackExit(edge) },
                 ) {
-                    composable("home") {
+                    screen("home") {
                         HomeScreen(state.mixes, state.favorites, player.maturity, vm::artworkUrl,
                             { vm.playback.startRadio() }, { nav.navigate("mix/$it") }, { vm.playback.playFavorite(it) }, padding,
                             onFavorites = { nav.navigate("favorites") }, onShare = vm::shareRadio,
@@ -241,22 +259,22 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                             cacheProgress = state.playlistCache, onCacheMix = vm::cacheMix,
                             onCancelCache = vm::cancelPlaylistCache)
                     }
-                    composable("library") {
+                    screen("library") {
                         LibraryScreen(state, player.ratings, player.ratingPending, player.hasServerSession, vm::artworkUrl, { vm.playback.playTrack(it) },
                             { vm.playback.playArtist(it) }, { a, al -> vm.playback.playAlbum(a, al) }, vm::toggleFavorite,
                             vm::toggleArtistFavorite, vm::toggleAlbumFavorite, vm.playback::rate, { addTrackId = it }, padding,
                             onFavoriteTrack = vm.playback::playFavorite, onRefresh = { vm.refreshContent() })
                     }
-                    composable("favorites") {
+                    screen("favorites") {
                         LibraryScreen(state, player.ratings, player.ratingPending, player.hasServerSession, vm::artworkUrl, { vm.playback.playFavorite(it) },
                             { vm.playback.playArtist(it) }, { a, al -> vm.playback.playAlbum(a, al) }, vm::toggleFavorite,
                             vm::toggleArtistFavorite, vm::toggleAlbumFavorite, vm.playback::rate, { addTrackId = it }, padding, favoritesOnly = true,
                             onRefresh = { vm.refreshContent() })
                     }
-                    composable("playlists") {
+                    screen("playlists") {
                         PlaylistsScreen(state, vm::artworkUrl, { nav.navigate("playlist/$it") }, { vm.openPlaylistEditor() }, vm::loadPlaylists, padding)
                     }
-                    composable("playlist/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { backStack ->
+                    screen("playlist/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { backStack ->
                         val id = backStack.arguments!!.getLong("id")
                         LaunchedEffect(id) { vm.openPlaylist(id) }
                         DisposableEffect(id) { onDispose { vm.closePlaylist() } }
@@ -270,21 +288,21 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                             }
                         }
                     }
-                    composable("pick/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { stack ->
+                    screen("pick/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { stack ->
                         val id = stack.arguments!!.getLong("id")
                         LibraryScreen(state, player.ratings, player.ratingPending, player.hasServerSession, vm::artworkUrl, { vm.addToPlaylist(id, it) },
                             { }, { _, _ -> }, vm::toggleFavorite, vm::toggleArtistFavorite, vm::toggleAlbumFavorite,
                             vm.playback::rate, { vm.addToPlaylist(id, it) }, padding, selectionMode = true,
                             onRefresh = { vm.refreshContent() })
                     }
-                    composable("mix/{kind}", arguments = listOf(navArgument("kind") { type = NavType.StringType })) { backStack ->
+                    screen("mix/{kind}", arguments = listOf(navArgument("kind") { type = NavType.StringType })) { backStack ->
                         val kind = backStack.arguments!!.getString("kind").orEmpty()
                         LaunchedEffect(kind) { vm.openMix(kind) }
                         DisposableEffect(kind) { onDispose { vm.closeMix() } }
                         MixDetailScreen(state, player, vm::artworkUrl, vm::playMixTrack, vm::reorderMixTrack, { vm.openMix(kind) }, padding,
                             onCache = vm::cacheMix, onCancelCache = vm::cancelPlaylistCache)
                     }
-                    composable("now") {
+                    screen("now") {
                         NowPlayingScreen(player, vm::artworkUrl, vm.playback::togglePlay, { vm.playback.skip() },
                             vm.playback::dislike, { player.current?.let { vm.toggleFavorite(it.key) } }, vm.playback::seekTo,
                             { id, index -> if (player.fixed) vm.playback.jumpToIndex(index) else vm.playback.jumpTo(id) },
@@ -296,9 +314,9 @@ private fun ConnectedContent(app: SirinApp, vm: AppViewModel, state: AppState, p
                             onPrevious = { vm.playback.previous() },
                             onCacheQueue = vm::cacheCurrentQueue, cacheEnabled = !state.offline && player.fixed)
                     }
-                    composable("lyrics") { LyricsScreen(app.api, player, vm.playback::seekTo, padding,
+                    screen("lyrics") { LyricsScreen(app.api, player, vm.playback::seekTo, padding,
                         connectionKey = vm.savedUrl + "|" + vm.savedToken, store = app.libraryStore) }
-                    composable("profile") {
+                    screen("profile") {
                         LaunchedEffect(Unit) { vm.openProfile() }
                         ProfileScreen(vm.savedUrl, state.serverTracks, state.serverVersion, player.maturity, state.profile,
                             state.favorites.size, vm::loadProfile, { vm.logout() }, padding,

@@ -33,5 +33,12 @@ fun playlistOnDevice(playlist: Playlist, cachedIds: Set<Long>, offline: Boolean)
 
 fun cachedTrackIds(tracks: Iterable<Track>, streamUrl: (Track) -> String, fullyCached: (String) -> Boolean): Set<Long> =
     tracks.mapNotNull { track ->
-        track.takeIf { it.key > 0 && it.ready && runCatching { fullyCached(streamUrl(it)) }.getOrDefault(false) }?.key
+        if (track.key <= 0 || !track.ready) return@mapNotNull null
+        try {
+            track.key.takeIf { fullyCached(streamUrl(track)) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }.toSet()

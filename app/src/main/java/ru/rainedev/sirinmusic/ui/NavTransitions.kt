@@ -1,10 +1,12 @@
 package ru.rainedev.sirinmusic.ui
 
+import androidx.activity.BackEventCompat
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,6 +27,11 @@ internal fun NavBackStackEntry.routeKey(): String? = destination.route
 internal fun isTopLevelRoute(route: String?): Boolean = route in topLevelRoutes
 
 internal fun isPlayerRoute(route: String?): Boolean = route == "now"
+
+internal fun swipeBackExit(edge: Int): ExitTransition =
+    slideOutHorizontally(tween(240, easing = LinearEasing)) { width ->
+        if (edge == BackEventCompat.EDGE_RIGHT) -width else width
+    }
 
 /** Material fade through: peer destinations such as bottom-navigation tabs. */
 internal fun fadeThroughEnter(): EnterTransition =
